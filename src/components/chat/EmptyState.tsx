@@ -8,7 +8,7 @@ export default function EmptyState() {
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (containerRef.current) {
+    if (containerRef.current && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       gsap.fromTo(
         containerRef.current,
         { opacity: 0, y: 16 },
@@ -20,10 +20,10 @@ export default function EmptyState() {
   return (
     <div
       ref={containerRef}
-      className="flex-1 flex flex-col justify-center items-center px-4 w-full max-w-3xl mx-auto"
+      className="flex min-h-full w-full max-w-3xl flex-1 flex-col mx-auto pt-11"
     >
       {/* Hero Greeting */}
-      <div className="text-center mb-8">
+      <div className="flex min-h-24 flex-1 flex-col items-center justify-center px-4 text-center">
         <h1 className="text-3xl sm:text-4xl font-semibold text-[#0d0d0d] dark:text-[#ececec] tracking-tight">
           AgriVision
         </h1>
@@ -32,8 +32,8 @@ export default function EmptyState() {
         </p>
       </div>
 
-      {/* Center Input Box */}
-      <div className="w-full mb-6">
+      {/* The compact composer stays docked at the bottom of an empty chat. */}
+      <div className="w-full shrink-0">
         <FloatingInputIsland />
       </div>
     </div>

@@ -1,10 +1,12 @@
 'use client';
 
-import React, { useState, useRef, useEffect, useId } from 'react';
+import React, { useState, useRef, useEffect, useId, useLayoutEffect } from 'react';
 import { useChat } from '@/context/ChatContext';
-import { Plus, ArrowUp, X, Image as ImageIcon, Camera, Scan, Smartphone } from 'lucide-react';
-import gsap from 'gsap';
+import { Plus, ArrowUp, X, Image as ImageIcon, Camera, Scan, Smartphone, Square, ChevronDown } from 'lucide-react';
 import CameraCaptureModal from '@/components/camera/CameraCaptureModal';
+import { getChatModelSelection, REASONING_LABELS } from '@/lib/chatModels';
+import type { ChatModelId } from '@/lib/chatModels';
+import { ComposerEffortPanel, ComposerModelPicker } from './ComposerModelControls';
 
 // Client-side image compressor: scales max dimension to 1400px and outputs clean JPEG base64
 const compressImage = (file: File): Promise<string> => {
@@ -51,141 +53,152 @@ const compressImage = (file: File): Promise<string> => {
   });
 };
 
+const roundControl = 'pointer-events-auto grid size-10 shrink-0 place-items-center rounded-full text-neutral-600 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-neutral-500 hover:bg-black/5 disabled:opacity-45 dark:text-neutral-300 dark:hover:bg-white/10';
+
 export default function FloatingInputIsland() {
-  const { sendMessage, isStreaming } = useChat();
+  const { sendMessage, stopStreaming, selectedModel, setSelectedModel, isStreaming } = useChat();
   const [input, setInput] = useState('');
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
-  const [isCompressing, setIsCompressing] = useState<boolean>(false);
-  const [isCameraOpen, setIsCameraOpen] = useState<boolean>(false);
-  const [isAttachMenuOpen, setIsAttachMenuOpen] = useState<boolean>(false);
+  const [isCompressing, setIsCompressing] = useState(false);
+  const [isCameraOpen, setIsCameraOpen] = useState(false);
+  const [isAttachMenuOpen, setIsAttachMenuOpen] = useState(false);
+  const [isEffortPanelOpen, setIsEffortPanelOpen] = useState(false);
+  const [isModelPickerOpen, setIsModelPickerOpen] = useState(false);
+  const [hasFocus, setHasFocus] = useState(false);
 
   const islandRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const sendBtnRef = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const nativeCameraInputRef = useRef<HTMLInputElement>(null);
   const plusBtnRef = useRef<HTMLButtonElement>(null);
-  const attachMenuRef = useRef<HTMLDivElement>(null);
-  const prevCanSendRef = useRef(false);
+  const modelBtnRef = useRef<HTMLButtonElement>(null);
+  const focusFrameRef = useRef<number | null>(null);
+  const restoreInputOnPickerClose = useRef(false);
   const attachmentRevisionRef = useRef(0);
-  const attachMenuId = useId();
 
+  const attachMenuId = useId();
+  const effortPanelId = useId();
+  const { family, variant } = getChatModelSelection(selectedModel);
+  const effortLabel = family.variants.length > 1 ? REASONING_LABELS[variant.effort] : null;
+  const hasDraft = input.length > 0;
+  const expanded = hasFocus || hasDraft || selectedImage !== null || isCompressing
+    || isAttachMenuOpen || isEffortPanelOpen || isModelPickerOpen;
   const canSend = (input.trim().length > 0 || selectedImage !== null) && !isStreaming && !isCompressing;
 
-  // Auto-resize textarea from 1 line up to 6 lines (~180px)
-  useEffect(() => {
-    if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto';
-      const scrollHeight = textareaRef.current.scrollHeight;
-      textareaRef.current.style.height = Math.min(scrollHeight, 180) + 'px';
-    }
-  }, [input]);
+  useLayoutEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea) return;
 
-  // Close attachment menu on outside click or Escape key
-  useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (
-        attachMenuRef.current &&
-        !attachMenuRef.current.contains(event.target as Node) &&
-        plusBtnRef.current &&
-        !plusBtnRef.current.contains(event.target as Node)
-      ) {
-        setIsAttachMenuOpen(false);
-      }
-    }
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
-        setIsAttachMenuOpen(false);
-      }
-    }
-    if (isAttachMenuOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-      document.addEventListener('keydown', handleKeyDown);
-    }
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('keydown', handleKeyDown);
+    const resize = () => {
+      textarea.style.height = 'auto';
+      textarea.style.height = Math.min(Math.max(40, textarea.scrollHeight), 180) + 'px';
     };
-  }, [isAttachMenuOpen]);
+    resize();
+    let width = textarea.getBoundingClientRect().width;
+    const observer = new ResizeObserver(() => {
+      const nextWidth = textarea.getBoundingClientRect().width;
+      if (Math.abs(nextWidth - width) > 0.5) {
+        width = nextWidth;
+        resize();
+      }
+    });
+    observer.observe(textarea);
+    return () => observer.disconnect();
+  }, [input, expanded]);
 
-  // GSAP Pop-in animation for send button when ready to send
   useEffect(() => {
-    if (canSend && !prevCanSendRef.current && sendBtnRef.current) {
-      gsap.fromTo(
-        sendBtnRef.current,
-        { scale: 0.7, opacity: 0.6 },
-        { scale: 1, opacity: 1, duration: 0.25, ease: 'back.out(1.7)' }
-      );
-    }
-    prevCanSendRef.current = canSend;
-  }, [canSend]);
+    return () => {
+      if (focusFrameRef.current !== null) window.cancelAnimationFrame(focusFrameRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isAttachMenuOpen && !isEffortPanelOpen) return;
+    const onPointer = (event: PointerEvent) => {
+      if (isModelPickerOpen || !(event.target instanceof Node) || islandRef.current?.contains(event.target)) return;
+      setIsAttachMenuOpen(false);
+      setIsEffortPanelOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || isModelPickerOpen) return;
+      if (isAttachMenuOpen) {
+        setIsAttachMenuOpen(false);
+        plusBtnRef.current?.focus({ preventScroll: true });
+      }
+      if (isEffortPanelOpen) {
+        setIsEffortPanelOpen(false);
+        if (document.activeElement !== textareaRef.current) modelBtnRef.current?.focus({ preventScroll: true });
+      }
+    };
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [isAttachMenuOpen, isEffortPanelOpen, isModelPickerOpen]);
 
   const handleFocus = () => {
-    if (islandRef.current) {
-      gsap.to(islandRef.current, {
-        scale: 1.005,
-        duration: 0.2,
-        ease: 'power2.out',
-      });
-    }
+    if (focusFrameRef.current !== null) window.cancelAnimationFrame(focusFrameRef.current);
+    focusFrameRef.current = null;
+    setHasFocus(true);
   };
 
-  const handleBlur = () => {
-    if (islandRef.current) {
-      gsap.to(islandRef.current, {
-        scale: 1,
-        duration: 0.2,
-        ease: 'power2.out',
-      });
-    }
+  const handleBlur = (event: React.FocusEvent<HTMLDivElement>) => {
+    if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+    if (focusFrameRef.current !== null) window.cancelAnimationFrame(focusFrameRef.current);
+    focusFrameRef.current = window.requestAnimationFrame(() => {
+      focusFrameRef.current = null;
+      if (!islandRef.current?.contains(document.activeElement)) setHasFocus(false);
+    });
   };
 
-  const handleSubmit = (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
+  const preserveInputFocus = (event: React.PointerEvent<HTMLElement>) => {
+    if (document.activeElement === textareaRef.current) event.preventDefault();
+  };
+
+  const openModels = () => {
+    restoreInputOnPickerClose.current = document.activeElement === textareaRef.current;
+    textareaRef.current?.blur();
+    setIsModelPickerOpen(true);
+  };
+
+  const closeModels = (selection?: ChatModelId) => {
+    if (selection) setSelectedModel(selection);
+    setIsModelPickerOpen(false);
+    if (restoreInputOnPickerClose.current) {
+      textareaRef.current?.focus({ preventScroll: true });
+    } else {
+      modelBtnRef.current?.focus({ preventScroll: true });
+    }
+    restoreInputOnPickerClose.current = false;
+  };
+
+  const handleSubmit = () => {
     if (!canSend) return;
-
-    // GSAP micro-interaction bounce on send button (60 FPS)
-    if (sendBtnRef.current) {
-      gsap.fromTo(
-        sendBtnRef.current,
-        { scale: 0.75 },
-        { scale: 1, duration: 0.25, ease: 'back.out(2.5)' }
-      );
-    }
-
     sendMessage(input, selectedImage || undefined);
     setInput('');
     setSelectedImage(null);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
-    if (nativeCameraInputRef.current) {
-      nativeCameraInputRef.current.value = '';
-    }
-    if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto';
-    }
+    setIsAttachMenuOpen(false);
+    setIsEffortPanelOpen(false);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    if (nativeCameraInputRef.current) nativeCameraInputRef.current.value = '';
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault();
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+      event.preventDefault();
       handleSubmit();
     }
   };
 
-  const handleFileClick = () => {
-    fileInputRef.current?.click();
-  };
+  const handleFileClick = () => fileInputRef.current?.click();
+  const handleNativeCameraClick = () => nativeCameraInputRef.current?.click();
 
-  const handleNativeCameraClick = () => {
-    nativeCameraInputRef.current?.click();
-  };
-
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.currentTarget.files?.[0];
+  const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
     if (!file) return;
-    e.currentTarget.value = ''; // Allow the same file to be picked again.
+    event.currentTarget.value = '';
     const revision = ++attachmentRevisionRef.current;
     setIsCompressing(true);
     try {
@@ -202,9 +215,7 @@ export default function FloatingInputIsland() {
     attachmentRevisionRef.current++;
     setIsCompressing(false);
     setSelectedImage(base64Image);
-    setTimeout(() => {
-      textareaRef.current?.focus();
-    }, 100);
+    window.requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
   };
 
   const handleRemoveImage = () => {
@@ -217,81 +228,65 @@ export default function FloatingInputIsland() {
   };
 
   return (
-    <div className="w-full max-w-3xl mx-auto px-3 sm:px-4 pb-4 select-none">
+    <div className="mx-auto w-full max-w-3xl px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4">
       <div
         ref={islandRef}
-        className="relative rounded-[26px] bg-[#ffffff] dark:bg-[#212121] border border-black/10 dark:border-white/10 shadow-[0_2px_12px_rgba(0,0,0,0.08)] dark:shadow-none p-3 focus-within:border-black/25 dark:focus-within:border-white/25 transition-all will-change-transform"
+        onFocusCapture={handleFocus}
+        onBlurCapture={handleBlur}
+        data-testid="chat-composer"
+        data-expanded={expanded}
+        className={`relative border border-black/10 bg-white px-2 py-1.5 shadow-[0_2px_12px_rgba(0,0,0,0.08)] transition-[border-radius,border-color] duration-200 ease-out focus-within:border-black/20 motion-reduce:transition-none dark:border-white/10 dark:bg-[#212121] dark:shadow-none dark:focus-within:border-white/20 ${expanded ? 'rounded-[24px]' : 'rounded-[28px]'}`}
       >
-        {/* Hidden File Input for Image Upload */}
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          onChange={handleFileChange}
-          className="hidden"
-        />
+        <input ref={fileInputRef} type="file" accept="image/*" onChange={handleFileChange} className="hidden" />
+        <input ref={nativeCameraInputRef} type="file" accept="image/*" capture="environment" onChange={handleFileChange} className="hidden" />
 
-        {/* Hidden Input for Native Camera App with capture="environment" */}
-        <input
-          ref={nativeCameraInputRef}
-          type="file"
-          accept="image/*"
-          capture="environment"
-          onChange={handleFileChange}
-          className="hidden"
-        />
-
-        {selectedImage && (
-          <div data-testid="composer-image-preview" className="mb-2.5 flex min-w-0 px-0.5">
-            <div className="relative isolate aspect-square w-[84px] max-w-full overflow-hidden rounded-[13px] bg-black/5 sm:w-[92px] dark:bg-white/5">
-              <img
-                src={selectedImage}
-                alt="Ảnh đính kèm cây trồng"
-                className="block h-full w-full object-cover"
-              />
-              <button
-                type="button"
-                onClick={handleRemoveImage}
-                aria-label="Gỡ ảnh đính kèm"
-                title="Gỡ ảnh đính kèm"
-                className="group absolute top-0 right-0 flex size-11 items-start justify-end rounded-lg p-1.5 focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-white"
-              >
-                <span aria-hidden="true" className="grid size-[22px] shrink-0 place-items-center rounded-full bg-black/85 text-white transition-colors group-hover:bg-black">
-                  <X className="size-3.5" strokeWidth={2} />
-                </span>
-              </button>
+        <div className={`transition-[padding-bottom] duration-200 ease-out motion-reduce:transition-none ${expanded ? 'pb-11' : 'pb-0'}`}>
+          {selectedImage && (
+            <div data-testid="composer-image-preview" className="mb-2 ml-1 mt-1 flex min-w-0">
+              <div className="relative isolate aspect-square w-[84px] max-w-full overflow-hidden rounded-[13px] bg-black/5 sm:w-[92px] dark:bg-white/5">
+                <img src={selectedImage} alt="Ảnh đính kèm cây trồng" className="block h-full w-full object-cover" />
+                <button
+                  type="button"
+                  onClick={handleRemoveImage}
+                  aria-label="Gỡ ảnh đính kèm"
+                  title="Gỡ ảnh đính kèm"
+                  className="group absolute top-0 right-0 flex size-11 items-start justify-end rounded-lg p-1.5 focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-white"
+                >
+                  <span aria-hidden="true" className="grid size-[22px] shrink-0 place-items-center rounded-full bg-black/85 text-white transition-colors group-hover:bg-black">
+                    <X className="size-3.5" strokeWidth={2} />
+                  </span>
+                </button>
+              </div>
             </div>
-          </div>
+          )}
+          <textarea
+            ref={textareaRef}
+            value={input}
+            aria-label="Nhập tin nhắn"
+            onChange={(event) => setInput(event.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder={selectedImage ? 'Mô tả thêm triệu chứng…' : 'Nhập tin nhắn…'}
+            rows={1}
+            className={`block min-h-10 w-full max-h-[min(180px,32dvh)] resize-none overflow-y-auto bg-transparent py-2 text-[16px] leading-6 text-neutral-950 outline-none transition-[padding] duration-200 ease-out placeholder:text-neutral-500 motion-reduce:transition-none dark:text-neutral-100 dark:placeholder:text-neutral-400 ${expanded ? 'px-2' : 'px-[46px]'}`}
+          />
+        </div>
+
+        {isEffortPanelOpen && (
+          <ComposerEffortPanel
+            id={effortPanelId}
+            value={selectedModel}
+            onChange={setSelectedModel}
+            onOpenModels={openModels}
+            preserveInputFocus={preserveInputFocus}
+          />
         )}
 
-        {/* Textarea: Auto-resize up to 6 lines */}
-        <textarea
-          ref={textareaRef}
-          value={input}
-          aria-label="Nhập tin nhắn"
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={handleKeyDown}
-          onFocus={handleFocus}
-          onBlur={handleBlur}
-          placeholder={
-            selectedImage
-              ? "Mô tả thêm triệu chứng (loại cây, sờ ráp hay trơn, vị trí vườn...)"
-              : "Nhập triệu chứng cây trồng, bấm '+' để mở máy ảnh hoặc chọn ảnh..."
-          }
-          rows={1}
-          className="w-full bg-transparent text-[#0d0d0d] dark:text-[#ececec] placeholder-[#8e8e8e] resize-none outline-none text-[15px] leading-relaxed px-2 py-1 max-h-[180px] overflow-y-auto no-scrollbar"
-        />
-
-        {/* Action Controls Bar */}
-        <div className="flex items-center justify-between pt-2 px-1 relative">
-          {/* Left: Nút đính kèm tệp / ảnh & Chụp ảnh từ Camera */}
-          <div className="flex items-center gap-1.5 relative">
-            {/* Popover Action Menu for '+' button */}
+        <div className="pointer-events-none absolute inset-x-2 bottom-1.5 flex h-10 min-w-0 items-center justify-between gap-1">
+          <div className="relative flex min-w-0 flex-1 items-center gap-0.5 sm:gap-1.5">
             {isAttachMenuOpen && (
               <div
-                ref={attachMenuRef}
                 id={attachMenuId}
-                className="absolute bottom-11 left-0 z-50 w-[min(18rem,calc(100vw_-_3.5rem))] p-1.5 bg-[#ffffff] dark:bg-[#1f1f1f] border border-black/10 dark:border-white/10 rounded-2xl shadow-xl backdrop-blur-lg animate-in fade-in zoom-in-95 duration-150"
+                className="pointer-events-auto absolute bottom-11 left-0 z-50 w-[min(18rem,calc(100vw_-_3.5rem))] p-1.5 bg-[#ffffff] dark:bg-[#1f1f1f] border border-black/10 dark:border-white/10 rounded-2xl shadow-xl backdrop-blur-lg motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-safe:duration-150"
               >
                 <div className="px-2.5 py-1 text-[11px] font-semibold text-[#8e8e8e] uppercase tracking-wider">
                   Tùy chọn tải ảnh chẩn đoán
@@ -371,63 +366,73 @@ export default function FloatingInputIsland() {
               </div>
             )}
 
-            {/* Plus Button with Menu */}
+
             <button
               ref={plusBtnRef}
               type="button"
-              onClick={() => setIsAttachMenuOpen(!isAttachMenuOpen)}
+              onClick={() => {
+                setIsEffortPanelOpen(false);
+                setIsAttachMenuOpen(!isAttachMenuOpen);
+              }}
               disabled={isCompressing || isStreaming}
               title="Đính kèm ảnh hoặc mở máy ảnh"
               aria-expanded={isAttachMenuOpen}
               aria-controls={isAttachMenuOpen ? attachMenuId : undefined}
-              className={
-                'p-1.5 rounded-full transition-all hover:scale-[1.05] active:scale-[0.95] cursor-pointer ' +
-                (isAttachMenuOpen
-                  ? 'bg-black/10 dark:bg-white/15 text-[#0d0d0d] dark:text-white rotate-45'
-                  : 'hover:bg-[#f2f2f2] dark:hover:bg-[#333] text-[#5d5d5d] hover:text-[#0d0d0d] dark:text-[#b4b4b4] dark:hover:text-white')
-              }
+              className={`${roundControl} ${isAttachMenuOpen ? 'bg-neutral-100 dark:bg-white/10' : ''}`}
             >
-              <Plus className="w-4 h-4 transition-transform duration-200" strokeWidth={1.5} />
+              <Plus aria-hidden="true" className={`size-[18px] transition-transform motion-reduce:transition-none ${isAttachMenuOpen ? 'rotate-45' : ''}`} strokeWidth={1.6} />
             </button>
-
-            {/* Quick Direct Camera Button */}
-            <button
-              type="button"
-              onClick={() => setIsCameraOpen(true)}
-              disabled={isCompressing || isStreaming}
-              title="Chụp ảnh vi thể trực tiếp (Camera HD)"
-              className="p-1.5 rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#333] text-[#5d5d5d] hover:text-emerald-600 dark:text-[#b4b4b4] dark:hover:text-emerald-400 transition-all hover:scale-[1.05] active:scale-[0.95] cursor-pointer"
-            >
-              <Camera className="w-4 h-4" strokeWidth={1.5} />
-            </button>
-
-            {isCompressing && (
-              <span role="status" className="text-[11px] text-[#8e8e8e] italic animate-pulse">
-                Đang xử lý ảnh...
-              </span>
+            {expanded && !isCompressing && (
+              <button
+                ref={modelBtnRef}
+                type="button"
+                data-testid="composer-model-trigger"
+                aria-label={effortLabel ? `Mô hình ${family.name}, mức suy nghĩ ${effortLabel}` : `Mô hình ${family.name}`}
+                aria-expanded={isEffortPanelOpen}
+                aria-controls={isEffortPanelOpen ? effortPanelId : undefined}
+                onPointerDown={preserveInputFocus}
+                onClick={() => {
+                  setIsAttachMenuOpen(false);
+                  setIsEffortPanelOpen(!isEffortPanelOpen);
+                }}
+                className="pointer-events-auto flex min-h-9 min-w-0 items-center gap-1 rounded-full px-2 text-left text-[12px] text-neutral-900 hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-neutral-500 dark:text-neutral-100 dark:hover:bg-white/10"
+              >
+                <span className="truncate font-medium">{family.name}</span>
+                {effortLabel && <span className="shrink-0 text-neutral-500 dark:text-neutral-400">{effortLabel}</span>}
+                <ChevronDown aria-hidden="true" className={`size-3 shrink-0 transition-transform motion-reduce:transition-none ${isEffortPanelOpen ? 'rotate-180' : ''}`} />
+              </button>
             )}
+            {isCompressing && <span role="status" className="truncate pr-1 text-xs text-neutral-500 dark:text-neutral-400">Đang xử lý ảnh…</span>}
           </div>
 
-          {/* Right: Nút gửi mũi tên lên */}
-          <div className="flex items-center gap-1.5">
-            <button
-              ref={sendBtnRef}
-              type="button"
-              onClick={() => handleSubmit()}
-              disabled={!canSend}
-              title="Gửi câu hỏi"
-              className={
-                'p-1.5 rounded-full transition-all will-change-transform ' +
-                (canSend
-                  ? 'bg-[#0d0d0d] text-white hover:opacity-90 dark:bg-white dark:text-[#0d0d0d] shadow-md hover:scale-[1.05] active:scale-[0.95] cursor-pointer'
-                  : 'bg-[#e5e5e5] text-[#8e8e8e] dark:bg-[#2b2b2b] dark:text-[#555] cursor-not-allowed')
-              }
-            >
-              <ArrowUp className="w-4 h-4" strokeWidth={1.5} />
-            </button>
+          <div className="flex shrink-0 items-center gap-0.5 sm:gap-1.5">
+            {!isStreaming && (
+              <button
+                type="button"
+                onClick={() => setIsCameraOpen(true)}
+                disabled={isCompressing}
+                title="Chụp ảnh vi thể trực tiếp (Camera HD)"
+                className={roundControl}
+              >
+                <Camera aria-hidden="true" className="size-[18px]" strokeWidth={1.6} />
+              </button>
+            )}
+            {isStreaming ? (
+              <button type="button" title="Dừng phản hồi" onClick={stopStreaming}
+                className="pointer-events-auto grid size-9 shrink-0 place-items-center rounded-full bg-neutral-950 text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-500 dark:bg-white dark:text-neutral-950">
+                <Square aria-hidden="true" className="size-3 fill-current" />
+              </button>
+            ) : expanded && (hasDraft || selectedImage) ? (
+              <button type="button" onPointerDown={preserveInputFocus} onClick={handleSubmit} disabled={!canSend} title="Gửi câu hỏi"
+                className="pointer-events-auto grid size-9 shrink-0 place-items-center rounded-full bg-neutral-950 text-white transition-opacity enabled:hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-500 disabled:opacity-35 dark:bg-white dark:text-neutral-950">
+                <ArrowUp aria-hidden="true" className="size-[18px]" strokeWidth={1.65} />
+              </button>
+            ) : null}
           </div>
         </div>
       </div>
+
+      {isModelPickerOpen && <ComposerModelPicker value={selectedModel} onDone={closeModels} onDismiss={() => closeModels()} />}
 
       {/* High-Resolution Camera Capture Modal */}
       <CameraCaptureModal
@@ -437,8 +442,8 @@ export default function FloatingInputIsland() {
         onSwitchToUpload={handleFileClick}
       />
 
-      {/* Footer Disclaimer */}
-      <p className="text-center text-[11px] text-[#8e8e8e] mt-2 select-none">
+
+      <p className="mt-2 text-center text-[11px] text-[#8e8e8e] select-none">
         AgriVision hỗ trợ chẩn đoán tham khảo chuẩn VietGAP. Hãy gửi mẫu đến cán bộ BVTV địa phương khi cần khẳng định.
       </p>
     </div>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { ChatProvider, useChat } from '@/context/ChatContext';
 import AppSidebar, { SidebarControls, useMobileSidebar } from '@/components/sidebar/AppSidebar';
 import EmptyState from '@/components/chat/EmptyState';
@@ -14,11 +14,40 @@ function ChatApp() {
   const { activeConversation, isSidebarOpen, createNewChat } = useChat();
   const isMobile = useMobileSidebar();
   const sidebarTrigger = useRef<HTMLButtonElement>(null);
+  const viewportRoot = useRef<HTMLDivElement>(null);
+
+  // On browsers which resize only the visual viewport for the keyboard, keep
+  // the bottom composer inside that visible area. Do not move it during pinch zoom.
+  useEffect(() => {
+    const root = viewportRoot.current;
+    const viewport = window.visualViewport;
+    if (!root || !viewport) return;
+    let frame = 0;
+    const update = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (Math.abs(viewport.scale - 1) < 0.02 && window.innerHeight - viewport.height > 65) {
+          root.style.setProperty('--agrivision-chat-height', `${Math.round(viewport.height)}px`);
+        } else {
+          root.style.removeProperty('--agrivision-chat-height');
+        }
+      });
+    };
+    update();
+    viewport.addEventListener('resize', update);
+    window.addEventListener('resize', update);
+    return () => {
+      cancelAnimationFrame(frame);
+      viewport.removeEventListener('resize', update);
+      window.removeEventListener('resize', update);
+      root.style.removeProperty('--agrivision-chat-height');
+    };
+  }, []);
 
   const hasMessages = activeConversation && activeConversation.messages.length > 0;
 
   return (
-    <div className="flex h-[100dvh] w-screen overflow-hidden bg-[#ffffff] dark:bg-[#171717] text-[#0d0d0d] dark:text-[#ececec] no-scrollbar">
+    <div ref={viewportRoot} className="flex h-[var(--agrivision-chat-height,100dvh)] w-screen overflow-hidden bg-[#ffffff] dark:bg-[#171717] text-[#0d0d0d] dark:text-[#ececec] no-scrollbar">
       <AppSidebar isMobile={isMobile} triggerRef={sidebarTrigger} />
 
       <div

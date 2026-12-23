@@ -804,7 +804,7 @@ function SettingsView() {
               </button>
             </div>
 
-            <div className="space-y-2 text-xs">
+            <div className="max-h-[min(62dvh,32rem)] space-y-2 overflow-y-auto overscroll-contain px-0.5 py-0.5 text-xs">
               {AVAILABLE_MODELS.map(({ id, name, description }) => {
                 const selected = selectedModel === id;
 
