@@ -200,15 +200,15 @@ async function runTests() {
     await helpBtn.click();
     await page.waitForTimeout(400);
 
-    const helpModal = page.locator('div.fixed.inset-0:has-text("Cẩm nang Hướng dẫn Nông dân AgriVision")');
+    const helpModal = page.getByRole('dialog', { name: 'Hướng dẫn & trợ giúp' });
     const isHelpVisible = await helpModal.isVisible();
     console.log(` - Help Modal visible: ${isHelpVisible}`);
 
     // Verify 4 farmer guidelines
-    const guideline1 = await helpModal.locator('text=1. Cách chụp ảnh chuẩn bệnh học vi mô').count();
-    const guideline2 = await helpModal.locator('text=2. Mô tả triệu chứng hiệu quả cho AI').count();
-    const guideline3 = await helpModal.locator('text=3. Phương pháp thử nghiệm lâm sàng tại vườn').count();
-    const guideline4 = await helpModal.locator('text=4. Thông tin liên hệ cơ quan bảo vệ thực vật địa phương').count();
+    const guideline1 = await helpModal.locator('text=Chụp ảnh rõ vết bệnh').count();
+    const guideline2 = await helpModal.locator('text=Mô tả triệu chứng cho AI').count();
+    const guideline3 = await helpModal.locator('text=Kiểm tra sơ bộ tại vườn').count();
+    const guideline4 = await helpModal.locator('text=Liên hệ hỗ trợ thực địa').count();
 
     console.log(` - Guideline 1 count: ${guideline1}`);
     console.log(` - Guideline 2 count: ${guideline2}`);
