@@ -8,9 +8,13 @@ export interface SearchSource {
 }
 
 export interface VisionNotice {
-  source: 'roboflow' | 'pixel_fallback' | 'none';
+  source: 'roboflow' | 'pixel_fallback' | 'yolo26_experimental' | 'none';
   status: 'localized' | 'abstained' | 'failed';
   summary: string;
+}
+
+export function isCandidateVisionSource(source: unknown): source is 'pixel_fallback' | 'yolo26_experimental' {
+  return source === 'pixel_fallback' || source === 'yolo26_experimental';
 }
 
 export interface Message {
@@ -77,6 +81,8 @@ export interface ChatContextType {
   setIsWebSearchEnabled: (enabled: boolean) => void;
   isAutoScrollEnabled: boolean;
   setIsAutoScrollEnabled: (enabled: boolean) => void;
+  experimentalYolo: boolean;
+  setExperimentalYolo: (enabled: boolean) => void;
   isSidebarOpen: boolean;
   setIsSidebarOpen: (open: boolean) => void;
   toggleSidebar: () => void;

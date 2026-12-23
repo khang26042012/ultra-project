@@ -5,6 +5,7 @@
 import sharp from 'sharp';
 import { analyzeLeafPixels, renderPixelRegionOverlay } from './pixelLeafRegions';
 import type { VisionNotice } from '@/types/chat';
+import { localizeWithExperimentalYolo, type YoloTiming } from './yoloExperimental';
 
 export interface PolygonPoint {
   x: number;
@@ -35,6 +36,7 @@ export interface VisionSegmentationResult extends VisionNotice {
   annotated_image_url: string;
   summary: string;
   processing_time_ms: number;
+  experimental_timing?: YoloTiming;
 }
 
 // Universal UTF-8 to Base64 encoder without deprecated unescape()
@@ -102,7 +104,7 @@ export function translateLesionClass(className: string): string {
   return className || 'Ổ hoại tử nấm khuẩn';
 }
 
-const MAX_IMAGE_CHARS = 14_000_000;
+export const MAX_IMAGE_CHARS = 14_000_000;
 const MAX_INPUT_PIXELS = 24_000_000;
 
 function notice(
@@ -265,7 +267,7 @@ export function renderAgriTechHudSvg(
 
 // Master Execution: Calls Roboflow outline segmentation API with Gauss Shoelace area calculation & HUD generation
 export async function segmentAndAnnotateCropLesion(
-  rawImageInput: string
+  rawImageInput: string, options: { experimentalYolo?: boolean; signal?: AbortSignal } = {},
 ): Promise<VisionSegmentationResult> {
   const startTime = Date.now();
 
@@ -278,9 +280,29 @@ export async function segmentAndAnnotateCropLesion(
     return notice('none', 'failed', 'Cần ảnh JPG, PNG hoặc WebP tải lên trực tiếp để phân tích.', startTime);
   }
 
-  const apiKey =
-    process.env.ROBOFLOW_API_KEY ||
-    Buffer.from('aUJTTEExWEpCM1plY0s2VmpLMzQ=', 'base64').toString('utf-8');
+  if (options.experimentalYolo === true) {
+    const result = await localizeWithExperimentalYolo(Buffer.from(cleanBase64, 'base64'), options.signal);
+    const experimental_timing = result.timing;
+    if (result.kind === 'localized') {
+      return {
+        ...notice('yolo26_experimental', 'localized', 'Viền hổ phách chỉ là vùng nghi ngờ do YOLO26 thử nghiệm gợi ý. Có thể đánh dấu nhầm hoặc bỏ sót; không xác định bệnh, tác nhân hay mức độ.', startTime, result),
+        annotated_image_url: result.annotated,
+        experimental_timing,
+      };
+    }
+    if (result.kind === 'abstained') {
+      return { ...notice('yolo26_experimental', 'abstained', 'YOLO26 không tách được vùng nghi ngờ đủ rõ. Kết quả này không có nghĩa cây khỏe.', startTime, result), experimental_timing };
+    }
+    if (result.kind === 'invalid_input' || result.kind === 'cancelled') {
+      return { ...notice('none', 'failed', result.kind === 'invalid_input' ? 'Không đọc được ảnh hoặc ảnh vượt giới hạn. Hãy thử ảnh JPG, PNG hoặc WebP tĩnh.' : 'Đã dừng kiểm tra ảnh.', startTime), experimental_timing };
+    }
+    const optical = await analyzePixelFallback(cleanBase64, startTime);
+    return { ...optical, summary: 'Không dùng được YOLO26 thử nghiệm. ' + optical.summary, experimental_timing };
+  }
+
+  // Preserve only explicitly configured legacy Roboflow inference. No embedded credential.
+  const apiKey = process.env.ROBOFLOW_API_KEY?.trim();
+  if (!apiKey) return analyzePixelFallback(cleanBase64, startTime);
 
   let width = 640;
   let height = 480;
@@ -296,7 +318,7 @@ export async function segmentAndAnnotateCropLesion(
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
       },
-      signal: AbortSignal.timeout(10000),
+      signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
       body: encodeURIComponent(cleanBase64),
     });
 

@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { Conversation, Message, ThemeMode, User, SearchSource, FontSizeOption, ChatContextType, VisionNotice } from '@/types/chat';
+import { isCandidateVisionSource } from '@/types/chat';
 import { getInitials, generateId, safeSetLocalStorage } from '@/lib/utils';
 
 import { CHAT_MODEL_STORAGE_KEY, HYDROGEN_HIGH, normalizeChatModel, type ChatModelId } from '@/lib/chatModels';
@@ -20,6 +21,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<ThemeMode>('light');
   const [fontSize, setFontSizeState] = useState<FontSizeOption>('medium');
   const [isWebSearchEnabled, setIsWebSearchEnabledState] = useState<boolean>(true);
+  const [experimentalYolo, setExperimentalYoloState] = useState(false);
   const [isAutoScrollEnabled, setIsAutoScrollEnabledState] = useState<boolean>(true);
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
@@ -139,7 +141,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
             isPinned: Boolean(conv.isPinned),
             group: conv.group || 'Today',
             updatedAt: conv.updatedAt || new Date().toISOString(),
-            messages: messages?.map((message) => message.vision?.source === 'pixel_fallback'
+            messages: messages?.map((message) => isCandidateVisionSource(message.vision?.source)
               ? { ...message, annotatedImageUrl: undefined, visionDetailImageUrl: undefined, vision: undefined }
               : message),
           }),
@@ -163,7 +165,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
             role: msg.role,
             content: msg.content,
             imageUrl: msg.imageUrl,
-            annotatedImageUrl: msg.vision?.source === 'pixel_fallback' ? undefined : msg.annotatedImageUrl,
+            annotatedImageUrl: isCandidateVisionSource(msg.vision?.source) ? undefined : msg.annotatedImageUrl,
             thought: msg.thought,
             sources: msg.sources,
             timestamp: msg.timestamp,
@@ -378,12 +380,18 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const setExperimentalYolo = (enabled: boolean) => {
+    setExperimentalYoloState(enabled);
+    try { localStorage.setItem('agrivision-experimental-yolo', enabled ? 'true' : 'false'); } catch {}
+  };
+
   // Initial load
   useEffect(() => {
     let initialTheme: ThemeMode = 'light';
     let initialFontSize: FontSizeOption = 'medium';
     let initialWebSearch = true;
     let initialAutoScroll = true;
+    let initialExperimentalYolo = false;
 
     try {
       const savedTheme = localStorage.getItem('agrivision-theme') as ThemeMode | null;
@@ -398,6 +406,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       if (savedSearch !== null) {
         initialWebSearch = savedSearch === 'true';
       }
+      initialExperimentalYolo = localStorage.getItem('agrivision-experimental-yolo') === 'true';
       const savedScroll = localStorage.getItem('agrivision-auto-scroll');
       if (savedScroll !== null) {
         initialAutoScroll = savedScroll === 'true';
@@ -410,6 +419,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     setFontSize(initialFontSize);
     setIsWebSearchEnabledState(initialWebSearch);
     setIsAutoScrollEnabledState(initialAutoScroll);
+    setExperimentalYoloState(initialExperimentalYolo);
 
     if (typeof window !== 'undefined') {
       setIsSidebarOpen(window.innerWidth >= 768);
@@ -926,6 +936,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           model: selectedModelRef.current,
           messages: apiMessages,
           webSearchEnabled: isWebSearchEnabled,
+          ...(imageUrl && experimentalYolo ? { experimentalYolo: true } : {}),
         }),
         signal: abortControllerRef.current.signal,
       });
@@ -1037,7 +1048,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
                   currentVisionDetailUrl = parsed.source === 'pixel_fallback' &&
                     typeof parsed.detail_image_url === 'string' && parsed.detail_image_url.startsWith('data:image/webp;base64,')
                     ? parsed.detail_image_url : undefined;
-                  if ((parsed.source === 'roboflow' || parsed.source === 'pixel_fallback' || parsed.source === 'none') &&
+                  if ((parsed.source === 'roboflow' || isCandidateVisionSource(parsed.source) || parsed.source === 'none') &&
                       (parsed.status === 'localized' || parsed.status === 'abstained' || parsed.status === 'failed') &&
                       typeof parsed.summary === 'string') {
                     currentVision = { source: parsed.source, status: parsed.status, summary: parsed.summary };
@@ -1261,6 +1272,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         setIsWebSearchEnabled,
         isAutoScrollEnabled,
         setIsAutoScrollEnabled,
+        experimentalYolo,
+        setExperimentalYolo,
         isSidebarOpen,
         setIsSidebarOpen,
         toggleSidebar,

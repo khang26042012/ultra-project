@@ -1,5 +1,7 @@
 'use client';
 
+import { isCandidateVisionSource } from '@/types/chat';
+
 import React, { useState, useRef, useEffect, useCallback, useId } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
@@ -721,11 +723,11 @@ export default function ChatMessage({ message }: ChatMessageProps) {
         </div>
       )}
 
-      {message.vision?.source === 'pixel_fallback' && message.vision.status === 'localized' && message.annotatedImageUrl ? (
-        <figure data-testid="vision-fallback-card" className="my-3 max-w-lg overflow-hidden rounded-xl border border-neutral-200 bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900">
+      {message.vision && isCandidateVisionSource(message.vision.source) && message.vision.status === 'localized' && message.annotatedImageUrl ? (
+        <figure data-testid={message.vision.source === 'yolo26_experimental' ? 'vision-yolo-card' : 'vision-fallback-card'} className="my-3 max-w-lg overflow-hidden rounded-xl border border-neutral-200 bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900">
           <figcaption className="flex items-start gap-2 px-3 pt-3 text-[12px] leading-5 font-medium text-neutral-700 dark:text-neutral-200">
             <ScanLine className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden="true" />
-            <span>Phân tích ảnh dự phòng <span aria-hidden="true">•</span> chỉ vùng nghi ngờ, không phải chẩn đoán</span>
+            <span>{message.vision.source === 'yolo26_experimental' ? 'YOLO26 thử nghiệm' : 'Phân tích ảnh dự phòng'} <span aria-hidden="true">•</span> chỉ vùng nghi ngờ, không phải chẩn đoán</span>
           </figcaption>
           <details className="group/vision">
             <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 px-3 text-[13px] text-neutral-800 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-neutral-500 [&::-webkit-details-marker]:hidden dark:text-neutral-100">
@@ -752,7 +754,7 @@ export default function ChatMessage({ message }: ChatMessageProps) {
                 className="relative block w-full overflow-hidden rounded-lg bg-neutral-100 focus-visible:outline-2 focus-visible:outline-neutral-500 dark:bg-neutral-950"
               >
                 <img src={pixelPreviewUrl}
-                  alt={visionDetailActive ? 'Cận cảnh một vùng đổi màu, không thay vùng khoanh' : 'Ảnh gốc với viền hổ phách ở các vùng đổi màu quan sát được'}
+                  alt={visionDetailActive ? 'Cận cảnh một vùng đổi màu, không thay vùng khoanh' : 'Ảnh với viền hổ phách quanh vùng nghi ngờ'}
                   className="mx-auto block max-h-[370px] max-w-full object-contain" />
                 <span className="absolute right-2 bottom-2 rounded-md bg-neutral-950/80 p-1.5 text-white" aria-hidden="true">
                   <ZoomIn className="size-4" />
@@ -772,6 +774,7 @@ export default function ChatMessage({ message }: ChatMessageProps) {
           <div>
             <div className="font-medium">{message.vision.source === 'pixel_fallback'
               ? 'Phân tích ảnh dự phòng • không kết luận'
+              : message.vision.source === 'yolo26_experimental' ? 'YOLO26 thử nghiệm • không kết luận'
               : message.vision.status === 'failed' ? 'Không phân tích được ảnh' : 'Mô hình hình ảnh chưa tìm thấy vùng rõ'}</div>
             <div className="text-neutral-600 dark:text-neutral-400">{message.vision.summary}</div>
           </div>

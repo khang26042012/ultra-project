@@ -5,6 +5,8 @@ import { executeTavilySearch } from '@/lib/tavilySearch';
 import { SEGMENT_CROP_LESION_TOOL } from '@/lib/aiTools';
 import { segmentAndAnnotateCropLesion, type VisionSegmentationResult } from '@/lib/visionSegmentation';
 import { resolveChatGatewayModel } from '@/lib/chatModels';
+import { isCandidateVisionSource } from '@/types/chat';
+import { JsonBodyLimitError, readBoundedJson } from '@/lib/boundedJson';
 
 export const runtime = 'nodejs';
 
@@ -111,15 +113,16 @@ async function fetchWithRetry(
 export async function POST(req: NextRequest) {
   let body: any;
   try {
-    body = await req.json();
-  } catch {
-    return new Response(JSON.stringify({ error: 'Định dạng yêu cầu JSON không hợp lệ' }), {
-      status: 400,
+    body = await readBoundedJson(req, 40 * 1024 * 1024);
+  } catch (error) {
+    const tooLarge = error instanceof JsonBodyLimitError;
+    return new Response(JSON.stringify({ error: tooLarge ? 'Tin nhắn và ảnh đính kèm vượt giới hạn' : 'Định dạng yêu cầu JSON không hợp lệ' }), {
+      status: tooLarge ? 413 : 400,
       headers: { 'Content-Type': 'application/json' },
     });
   }
 
-  const { messages, model, webSearchEnabled = true } = body || {};
+  const { messages, model, webSearchEnabled = true, experimentalYolo } = body || {};
 
   if (!Array.isArray(messages) || messages.length === 0) {
     return new Response(JSON.stringify({ error: 'Thiếu mảng tin nhắn hợp lệ' }), {
@@ -245,8 +248,8 @@ export async function POST(req: NextRequest) {
         } : {}),
       });
       const safeVisionReply = (result: VisionSegmentationResult) => {
-        if (result.source === 'pixel_fallback' && result.status === 'localized') {
-          return 'Em chỉ thấy vùng đổi màu trong ảnh, chưa đủ căn cứ để xác định bệnh. Bác có thể mở phần **Xem vùng nghi ngờ** ở trên. Nếu cần kiểm tra kỹ hơn, chụp thêm hai mặt lá dưới ánh sáng đều và một ảnh toàn cây nhé.';
+        if (isCandidateVisionSource(result.source) && result.status === 'localized') {
+          return 'Kết quả chỉ gợi ý vùng nghi ngờ, chưa đủ căn cứ để xác định bệnh. Bác có thể mở phần **Xem vùng nghi ngờ** ở trên. Nếu cần kiểm tra kỹ hơn, chụp thêm hai mặt lá dưới ánh sáng đều và một ảnh toàn cây nhé.';
         }
         if (result.status === 'failed') {
           return 'Em chưa phân tích được ảnh này, nên chưa thể xác định bệnh. Bác thử tải ảnh JPG, PNG hoặc WebP rõ nét hơn, lấy nét vào một lá và chụp thêm toàn cây nhé.';
@@ -257,7 +260,7 @@ export async function POST(req: NextRequest) {
       try {
         if (currentTurnImage && !isCancelled && !req.signal.aborted) {
           sendEvent({ type: 'vision_segmenting' });
-          precomputedVisionResult = await segmentAndAnnotateCropLesion(currentTurnImage);
+          precomputedVisionResult = await segmentAndAnnotateCropLesion(currentTurnImage, { experimentalYolo: experimentalYolo === true, signal: req.signal });
           emitVisionResult(precomputedVisionResult);
           activeMessages.push({
             role: 'system',
@@ -425,7 +428,7 @@ export async function POST(req: NextRequest) {
                   }
                   if (imageToSegment) {
                     sendEvent({ type: 'vision_segmenting' });
-                    visionResult = await segmentAndAnnotateCropLesion(imageToSegment);
+                    visionResult = await segmentAndAnnotateCropLesion(imageToSegment, { signal: req.signal });
                     precomputedVisionResult = visionResult;
                     emitVisionResult(visionResult);
                   }

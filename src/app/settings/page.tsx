@@ -99,6 +99,8 @@ function SettingsView() {
     setIsWebSearchEnabled,
     isAutoScrollEnabled,
     setIsAutoScrollEnabled,
+    experimentalYolo,
+    setExperimentalYolo,
     clearChatHistory,
     exportBackupJson,
     logout,
@@ -592,6 +594,28 @@ function SettingsView() {
                           isAutoScrollEnabled ? 'translate-x-5' : 'translate-x-0'
                         }`}
                       />
+                    </button>
+                  </div>
+                )}
+
+                {matchesSearch('khoanh vùng thử nghiệm yolo26') && (
+                  <div className="flex items-center justify-between gap-3 p-3.5 text-left">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <SettingsItemIcon><FlaskConical className="size-4" strokeWidth={1.5} /></SettingsItemIcon>
+                      <div>
+                        <div className="text-sm font-medium text-neutral-950 dark:text-white">Khoanh vùng thử nghiệm YOLO26</div>
+                        <div id="experimental-yolo-description" className="mt-0.5 text-[11px] leading-4 text-neutral-600 dark:text-neutral-400">
+                          Gửi ảnh cây bạn đính kèm tới máy chủ YOLO26 của AgriVision. Có thể khoanh nhầm hoặc bỏ sót; không chẩn đoán bệnh.
+                        </div>
+                      </div>
+                    </div>
+                    <button type="button" role="switch" aria-checked={experimentalYolo}
+                      aria-label="Khoanh vùng thử nghiệm YOLO26" aria-describedby="experimental-yolo-description"
+                      onClick={() => setExperimentalYolo(!experimentalYolo)}
+                      className="grid min-h-11 min-w-11 shrink-0 cursor-pointer place-items-center rounded-lg focus-visible:outline-2 focus-visible:outline-neutral-500">
+                      <span aria-hidden="true" className={`relative h-5 w-9 rounded-full p-0.5 transition-colors motion-reduce:transition-none ${experimentalYolo ? 'bg-neutral-900 dark:bg-white' : 'bg-neutral-300 dark:bg-neutral-700'}`}>
+                        <span className={`block size-4 rounded-full bg-white shadow-xs transition-transform motion-reduce:transition-none ${experimentalYolo ? 'translate-x-4 dark:bg-neutral-900' : 'translate-x-0'}`} />
+                      </span>
                     </button>
                   </div>
                 )}

@@ -1,42 +1,39 @@
-// src/app/api/vision/segment-and-annotate/route.ts
-// AgriVision Computer Vision Lesion Segmentation & Neon HUD API Route
-
 import { NextRequest, NextResponse } from 'next/server';
-import { segmentAndAnnotateCropLesion } from '@/lib/visionSegmentation';
+import { MAX_IMAGE_CHARS, segmentAndAnnotateCropLesion } from '@/lib/visionSegmentation';
+import { JsonBodyLimitError, readBoundedJson } from '@/lib/boundedJson';
 
 export const runtime = 'nodejs';
+const responseHeaders = { 'Cache-Control': 'no-store' };
+const fail = (error: string, status: number) => NextResponse.json({ success: false, source: 'none', status: 'failed', error }, { status, headers: responseHeaders });
 
 export async function POST(req: NextRequest) {
+  let body: unknown;
   try {
-    const body = await req.json();
-    const imageBase64 = body.imageBase64 || body.image || '';
+    body = await readBoundedJson(req, MAX_IMAGE_CHARS + 512);
+  } catch (err) {
+    return err instanceof JsonBodyLimitError ? fail('Ảnh tải lên vượt giới hạn.', 413) : fail('Dữ liệu JSON không hợp lệ.', 400);
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return fail('Dữ liệu JSON không hợp lệ.', 400);
+  const { imageBase64, image, experimentalYolo } = body as Record<string, unknown>;
+  const photo = imageBase64 ?? image;
+  if (typeof photo !== 'string' || !photo) return fail('Thiếu trường imageBase64 trong dữ liệu gửi lên.', 400);
+  if (photo.length > MAX_IMAGE_CHARS + 64) return fail('Ảnh tải lên vượt giới hạn.', 413);
 
-    if (!imageBase64 || typeof imageBase64 !== 'string') {
-      return NextResponse.json(
-        {
-          success: false,
-          source: 'none',
-          status: 'failed',
-          error: 'Thiếu trường imageBase64 trong dữ liệu gửi lên.',
-        },
-        { status: 400 }
-      );
+  try {
+    const result = await segmentAndAnnotateCropLesion(photo, { experimentalYolo: experimentalYolo === true, signal: req.signal });
+    const timing = [`app-vision;dur=${result.processing_time_ms}`];
+    const experimental = result.experimental_timing;
+    if (experimental) {
+      for (const [label, ms] of [
+        ['yolo-prepare', experimental.prepare_ms],
+        ['yolo-remote', experimental.remote_ms],
+        ['yolo-infer', experimental.upstream_inference_ms],
+        ['yolo-upstream', experimental.upstream_total_ms],
+        ['yolo-overlay', experimental.overlay_ms],
+      ] as const) if (ms !== undefined && Number.isFinite(ms) && ms >= 0) timing.push(`${label};dur=${ms}`);
     }
-
-    const result = await segmentAndAnnotateCropLesion(imageBase64);
-
-    return NextResponse.json(result, { status: 200 });
-  } catch (error: unknown) {
-    const message = (error as Error)?.message || 'Lỗi bóc tách vết bệnh qua Computer Vision';
-    console.error('Vision Segmentation API Error:', error);
-    return NextResponse.json(
-      {
-        success: false,
-        source: 'none',
-        status: 'failed',
-        error: message,
-      },
-      { status: 500 }
-    );
+    return NextResponse.json(result, { headers: { ...responseHeaders, 'Server-Timing': timing.join(', ') } });
+  } catch {
+    return fail('Chưa hoàn tất kiểm tra ảnh. Hãy thử lại.', 500);
   }
 }
