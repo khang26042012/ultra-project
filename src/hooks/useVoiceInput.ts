@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-type VoicePhase = 'idle' | 'consent' | 'starting' | 'listening' | 'stopping';
+type VoicePhase = 'idle' | 'permission' | 'consent' | 'starting' | 'listening' | 'stopping';
 type SpeechResult = {
   isFinal: boolean;
   length: number;
@@ -44,13 +44,28 @@ const recognizerConstructor = () => {
   return win.SpeechRecognition ?? win.webkitSpeechRecognition;
 };
 
+const microphoneBlockedMessage = 'Quyền micro bị từ chối. Trên Chrome, bấm biểu tượng bên trái thanh địa chỉ → Quyền của trang web → Micro → Cho phép, rồi thử lại.';
+
+async function microphonePermission(): Promise<PermissionState | 'unknown'> {
+  // Not implemented on all browsers. A failed query does not mean denial;
+  // getUserMedia remains the source of truth and can open the native prompt.
+  if (!navigator.permissions?.query) return 'unknown';
+  try {
+    const status = await navigator.permissions.query({ name: 'microphone' as PermissionName });
+    return status.state;
+  } catch {
+    return 'unknown';
+  }
+}
+
 function speakError(code: string) {
   switch (code) {
     case 'not-allowed':
-    case 'service-not-allowed':
     case 'NotAllowedError':
     case 'SecurityError':
-      return 'Không có quyền sử dụng micro hoặc dịch vụ nhận dạng giọng nói. Hãy kiểm tra quyền của trình duyệt.';
+      return microphoneBlockedMessage;
+    case 'service-not-allowed':
+      return 'Trình duyệt đã chặn dịch vụ nhận dạng giọng nói. Hãy kiểm tra quyền của trình duyệt rồi thử lại.';
     case 'audio-capture':
     case 'NotFoundError':
     case 'NotReadableError':
@@ -68,7 +83,9 @@ function speakError(code: string) {
 
 /**
  * Dictation only. The browser's SpeechRecognition provider may process speech
- * on its own servers; the UI obtains explicit consent before any microphone use.
+ * on its own servers; a deliberate mic click requests the browser's native
+ * microphone permission, then we release that permission-test stream immediately.
+ * Explicit speech-service consent is required before starting recognition.
  * We neither record nor upload microphone audio to AgriVision. AudioContext only
  * measures the current stream level for the waveform; it is never connected to
  * a speaker or saved. Recognition output is an editable draft, never auto-sent.
@@ -170,12 +187,19 @@ export function useVoiceInput(options: VoiceInputOptions) {
 
   const begin = useCallback(async () => {
     const Constructor = recognizerConstructor();
+    if (window.isSecureContext === false) {
+      reset();
+      setError('Micro chỉ hoạt động trên kết nối an toàn (HTTPS hoặc localhost).');
+      return;
+    }
     if (!Constructor || typeof navigator.mediaDevices?.getUserMedia !== 'function') {
       reset();
       setError('Trình duyệt này chưa hỗ trợ nhập giọng nói. Hãy dùng Chrome, Edge hoặc bàn phím.');
       return;
     }
-    if (optionsRef.current.disabled || (phaseRef.current !== 'consent' && phaseRef.current !== 'idle')) return;
+    const allowed = phaseRef.current === 'consent'
+      || (permissionConsented.current && phaseRef.current === 'permission');
+    if (optionsRef.current.disabled || !allowed) return;
     permissionConsented.current = true;
     baseDraft.current = optionsRef.current.value;
     resetTranscript();
@@ -203,7 +227,9 @@ export function useVoiceInput(options: VoiceInputOptions) {
       });
     } catch (err) {
       if (!valid()) return;
-      finish(speakError(err instanceof Error ? err.name : 'audio-capture'));
+      const code = err instanceof Error ? err.name : 'audio-capture';
+      if (code === 'NotAllowedError' || code === 'SecurityError') permissionConsented.current = false;
+      finish(speakError(code));
       return;
     }
     // If permission arrived after a cancel/navigation, close without recording.
@@ -286,19 +312,54 @@ export function useVoiceInput(options: VoiceInputOptions) {
     }
   }, [changePhase, finish, reset, resetTranscript]);
 
-  const open = useCallback(() => {
+  const open = useCallback(async () => {
     if (optionsRef.current.disabled || phaseRef.current !== 'idle') return;
+    if (window.isSecureContext === false) {
+      setError('Micro chỉ hoạt động trên kết nối an toàn (HTTPS hoặc localhost).');
+      return;
+    }
     if (!recognizerConstructor() || typeof navigator.mediaDevices?.getUserMedia !== 'function') {
       setError('Trình duyệt này chưa hỗ trợ nhập giọng nói. Hãy dùng Chrome, Edge hoặc bàn phím.');
       return;
     }
     setError('');
-    if (permissionConsented.current) {
-      void begin();
-    } else {
-      changePhase('consent');
+    changePhase('permission');
+    const id = ++generation.current;
+    const valid = () => mounted.current && generation.current === id;
+    // Query on each deliberate mic tap so revoked/denied permissions aren't
+    // silently retried, and unknown/prompt states immediately use the native UI.
+    const permission = await microphonePermission();
+    if (!valid()) return;
+    if (permission === 'denied') {
+      permissionConsented.current = false;
+      reset();
+      setError(microphoneBlockedMessage);
+      return;
     }
-  }, [begin, changePhase]);
+    if (permissionConsented.current) {
+      // User already consented to the browser's transcription service in this
+      // mounted session. Start real capture (and the permission prompt if needed).
+      void begin();
+      return;
+    }
+    if (permission !== 'granted') {
+      try {
+        // Only acquire the permission, never pass this stream to recognition
+        // or AudioContext. Stop immediately, even if the user canceled meanwhile.
+        const permissionStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        permissionStream.getTracks().forEach(track => track.stop());
+      } catch (err) {
+        if (!valid()) return;
+        reset();
+        setError(speakError(err instanceof Error ? err.name : 'audio-capture'));
+        return;
+      }
+      if (!valid()) return;
+    }
+    // The native permission grant does not authorize remote transcription.
+    // Keep the disclosure and an explicit second confirmation before recognition.
+    changePhase('consent');
+  }, [begin, changePhase, reset]);
 
   const stop = useCallback(() => {
     if (phaseRef.current !== 'listening' && phaseRef.current !== 'starting') return;

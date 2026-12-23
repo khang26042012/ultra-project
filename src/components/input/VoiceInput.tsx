@@ -26,6 +26,21 @@ export function VoiceInputButton({ voice }: Props) {
 }
 
 export function VoiceRecordingStrip({ voice }: Props) {
+  if (voice.phase === 'permission') return (
+    <section role="group" aria-label="Xin quyền micro" className="flex w-full min-w-0 items-center gap-2 p-1">
+      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-neutral-100 dark:bg-neutral-800">
+        <Mic size={18} className="text-neutral-700 dark:text-neutral-200" aria-hidden="true" />
+      </div>
+      <div className="min-w-0 flex-1" role="status" aria-live="polite">
+        <p className="text-[13px] font-medium text-neutral-800 dark:text-neutral-100">Đang xin quyền micro</p>
+        <p className="mt-0.5 text-[11px] leading-relaxed text-neutral-500 dark:text-neutral-400">
+          Hãy chọn Cho phép trong hộp thoại của trình duyệt. Chưa bắt đầu nhận dạng giọng nói.
+        </p>
+      </div>
+      <button type="button" aria-label="Hủy xin quyền micro" onClick={voice.cancel} className={iconButton}><X size={18} aria-hidden="true" /></button>
+    </section>
+  );
+
   if (voice.phase === 'consent') return (
     <section role="group" aria-label="Quyền nhập bằng giọng nói" className="w-full min-w-0 space-y-2 p-1">
       <div className="flex items-start gap-2.5">
@@ -35,7 +50,7 @@ export function VoiceRecordingStrip({ voice }: Props) {
         <div className="min-w-0 flex-1 pt-0.5">
           <p className="text-[13px] font-medium text-neutral-800 dark:text-neutral-100">Nhập bằng giọng nói</p>
           <p className="text-[11px] leading-relaxed text-neutral-500 dark:text-neutral-400 mt-0.5">
-            Trình duyệt có thể gửi âm thanh đến dịch vụ nhận dạng giọng nói riêng. AgriVision không lưu bản ghi âm; văn bản chỉ ở bản nháp cho tới khi bạn gửi.
+            Trình duyệt có thể gửi âm thanh đến dịch vụ nhận dạng giọng nói riêng khi bạn bắt đầu. AgriVision không lưu bản ghi âm; văn bản chỉ ở bản nháp cho tới khi bạn gửi.
           </p>
         </div>
         <button type="button" aria-label="Hủy nhập giọng nói" onClick={voice.cancel} className={iconButton}><X size={18} /></button>
