@@ -32,6 +32,57 @@ import TankMixModal from '@/components/tankMix/TankMixModal';
 import AuthModal from '@/components/modals/AuthModal';
 import { ThemeMode, FontSizeOption } from '@/types/chat';
 
+function SettingsInfoRow({
+  icon,
+  label,
+  value,
+  longValue = false,
+  highlight = false,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  longValue?: boolean;
+  highlight?: boolean;
+}) {
+  return (
+    <div className="flex items-start gap-3 p-3.5 text-left">
+      <div
+        aria-hidden="true"
+        className={`flex size-8 shrink-0 items-center justify-center rounded-xl ${
+          highlight
+            ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40 dark:text-emerald-400'
+            : 'bg-neutral-100 text-[#0d0d0d] dark:bg-neutral-800 dark:text-white'
+        }`}
+      >
+        {icon}
+      </div>
+      <div
+        className={`flex min-h-8 min-w-0 flex-1 ${
+          longValue
+            ? 'flex-col justify-center gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-3'
+            : 'flex-wrap items-center justify-between gap-x-3 gap-y-0.5'
+        }`}
+      >
+        <span className="max-w-full shrink-0 text-sm leading-5 font-medium text-[#0d0d0d] dark:text-white">
+          {label}
+        </span>
+        <span
+          className={`min-w-0 max-w-full text-xs leading-4 wrap-anywhere ${
+            longValue ? 'text-left sm:flex-1 sm:text-right' : 'text-left'
+          } ${
+            highlight
+              ? 'font-medium text-emerald-700 dark:text-emerald-400'
+              : 'text-[#737373] dark:text-[#8e8e8e]'
+          }`}
+        >
+          {value}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 function SettingsView() {
   const router = useRouter();
   const {
@@ -191,6 +242,8 @@ function SettingsView() {
     if (!q) return true;
     return text.toLowerCase().includes(q);
   };
+
+  const matchesDatabase = ['cơ sở dữ liệu', 'cloudflare', 'd1'].some(matchesSearch);
 
   return (
     <div className="h-[100dvh] w-screen overflow-hidden bg-[#ffffff] dark:bg-[#141414] text-[#0d0d0d] dark:text-[#ececec] flex flex-col select-none">
@@ -366,35 +419,19 @@ function SettingsView() {
               </div>
               <div className="rounded-2xl bg-[#f9f9f9] dark:bg-[#1a1a1a] border border-[#e5e5e5] dark:border-[#2a2a2a] divide-y divide-[#e5e5e5] dark:divide-[#262626] overflow-hidden shadow-2xs">
                 {matchesSearch('không gian') && (
-                  <div className="flex items-center justify-between p-3.5 text-left">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-xl bg-neutral-100 dark:bg-neutral-800 text-[#0d0d0d] dark:text-white flex items-center justify-center shrink-0">
-                        <User className="w-4 h-4" strokeWidth={1.5} />
-                      </div>
-                      <span className="text-sm font-medium text-[#0d0d0d] dark:text-white">
-                        Không gian làm việc
-                      </span>
-                    </div>
-                    <span className="text-xs text-[#737373] dark:text-[#8e8e8e]">
-                      Cá nhân / Nhà nông
-                    </span>
-                  </div>
+                  <SettingsInfoRow
+                    icon={<User className="size-4" strokeWidth={1.5} />}
+                    label="Không gian làm việc"
+                    value="Cá nhân / Nhà nông"
+                  />
                 )}
 
                 {matchesSearch('email') && (
-                  <div className="flex items-center justify-between p-3.5 text-left">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-xl bg-neutral-100 dark:bg-neutral-800 text-[#0d0d0d] dark:text-white flex items-center justify-center shrink-0">
-                        <Mail className="w-4 h-4" strokeWidth={1.5} />
-                      </div>
-                      <span className="text-sm font-medium text-[#0d0d0d] dark:text-white">
-                        Email
-                      </span>
-                    </div>
-                    <span className="text-xs text-[#737373] dark:text-[#8e8e8e] truncate max-w-[180px]">
-                      {userEmail}
-                    </span>
-                  </div>
+                  <SettingsInfoRow
+                    icon={<Mail className="size-4" strokeWidth={1.5} />}
+                    label="Email"
+                    value={userEmail}
+                  />
                 )}
 
                 {matchesSearch('đổi mật khẩu') && (
@@ -606,7 +643,7 @@ function SettingsView() {
             matchesSearch('bản quyền') ||
             matchesSearch('phiên bản') ||
             matchesSearch('tác giả') ||
-            matchesSearch('cơ sở dữ liệu') ||
+            matchesDatabase ||
             matchesSearch('vietgap')) && (
             <div className="space-y-1.5">
               <div className="px-3 text-[11px] font-semibold text-[#8e8e8e] uppercase tracking-wider">
@@ -614,67 +651,37 @@ function SettingsView() {
               </div>
               <div className="rounded-2xl bg-[#f9f9f9] dark:bg-[#1a1a1a] border border-[#e5e5e5] dark:border-[#2a2a2a] divide-y divide-[#e5e5e5] dark:divide-[#262626] overflow-hidden shadow-2xs">
                 {matchesSearch('phiên bản') && (
-                  <div className="flex items-center justify-between p-3.5 text-left">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-xl bg-neutral-100 dark:bg-neutral-800 text-[#0d0d0d] dark:text-white flex items-center justify-center shrink-0">
-                        <Info className="w-4 h-4" strokeWidth={1.5} />
-                      </div>
-                      <span className="text-sm font-medium text-[#0d0d0d] dark:text-white">
-                        Phiên bản
-                      </span>
-                    </div>
-                    <span className="text-xs text-[#737373] dark:text-[#8e8e8e]">
-                      AgriVision v1.0
-                    </span>
-                  </div>
+                  <SettingsInfoRow
+                    icon={<Info className="size-4" strokeWidth={1.5} />}
+                    label="Phiên bản"
+                    value="AgriVision v1.0"
+                  />
                 )}
 
                 {matchesSearch('tác giả') && (
-                  <div className="flex items-center justify-between p-3.5 text-left">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-xl bg-neutral-100 dark:bg-neutral-800 text-[#0d0d0d] dark:text-white flex items-center justify-center shrink-0">
-                        <UserCheck className="w-4 h-4" strokeWidth={1.5} />
-                      </div>
-                      <span className="text-sm font-medium text-[#0d0d0d] dark:text-white">
-                        Tác giả phát triển
-                      </span>
-                    </div>
-                    <span className="text-xs text-[#737373] dark:text-[#8e8e8e] text-right">
-                      Tác giả đề tài AgriVision (Học sinh trung học, Đơn vị nghiên cứu, xã Ba Tri, Vĩnh Long)
-                    </span>
-                  </div>
+                  <SettingsInfoRow
+                    icon={<UserCheck className="size-4" strokeWidth={1.5} />}
+                    label="Tác giả phát triển"
+                    value="Tác giả đề tài AgriVision (Học sinh trung học, Đơn vị nghiên cứu, xã Ba Tri, Vĩnh Long)"
+                    longValue
+                  />
                 )}
 
-                {matchesSearch('cơ sở dữ liệu') && (
-                  <div className="flex items-center justify-between p-3.5 text-left">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-xl bg-neutral-100 dark:bg-neutral-800 text-[#0d0d0d] dark:text-white flex items-center justify-center shrink-0">
-                        <Database className="w-4 h-4" strokeWidth={1.5} />
-                      </div>
-                      <span className="text-sm font-medium text-[#0d0d0d] dark:text-white">
-                        Cơ sở dữ liệu đám mây
-                      </span>
-                    </div>
-                    <span className="text-xs text-[#737373] dark:text-[#8e8e8e]">
-                      Supabase PostgreSQL (Singapore)
-                    </span>
-                  </div>
+                {matchesDatabase && (
+                  <SettingsInfoRow
+                    icon={<Database className="size-4" strokeWidth={1.5} />}
+                    label="Cơ sở dữ liệu đám mây"
+                    value="Cloudflare D1"
+                  />
                 )}
 
                 {matchesSearch('vietgap') && (
-                  <div className="flex items-center justify-between p-3.5 text-left">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                        <ShieldCheck className="w-4 h-4" strokeWidth={1.5} />
-                      </div>
-                      <span className="text-sm font-medium text-[#0d0d0d] dark:text-white">
-                        Tiêu chuẩn can thiệp
-                      </span>
-                    </div>
-                    <span className="text-xs text-emerald-700 dark:text-emerald-400 font-medium">
-                      An toàn sinh học VietGAP
-                    </span>
-                  </div>
+                  <SettingsInfoRow
+                    icon={<ShieldCheck className="size-4" strokeWidth={1.5} />}
+                    label="Tiêu chuẩn can thiệp"
+                    value="An toàn sinh học VietGAP"
+                    highlight
+                  />
                 )}
               </div>
             </div>

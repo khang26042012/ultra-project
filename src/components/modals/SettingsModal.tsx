@@ -401,7 +401,7 @@ export default function SettingsModal() {
                 <div>
                   <h3 className="text-sm font-semibold text-[#0d0d0d] dark:text-white mb-1">Tình trạng bộ nhớ</h3>
                   <p className="text-xs text-[#5d5d5d] dark:text-[#8e8e8e] mb-3">
-                    Dữ liệu được lưu trữ an toàn trên thiết bị và đồng bộ tự động lên máy chủ cơ sở dữ liệu Supabase Cloud.
+                    Dữ liệu được lưu trữ an toàn trên thiết bị và đồng bộ tự động lên máy chủ cơ sở dữ liệu Cloudflare D1.
                   </p>
                   <div className="p-3.5 rounded-2xl bg-[#f7f7f8] dark:bg-[#171717] border border-[#e5e5e5] dark:border-[#333] grid grid-cols-3 gap-2 text-center">
                     <div>
@@ -452,7 +452,7 @@ export default function SettingsModal() {
                         Xóa sạch lịch sử hội thoại
                       </h3>
                       <p className="text-xs text-[#5d5d5d] dark:text-[#8e8e8e] mt-0.5">
-                        Xóa toàn bộ các cuộc trao đổi trên cả máy tính lẫn cơ sở dữ liệu Supabase.
+                        Xóa toàn bộ các cuộc trao đổi trên cả máy tính lẫn cơ sở dữ liệu Cloudflare D1.
                       </p>
                     </div>
 
@@ -529,7 +529,7 @@ export default function SettingsModal() {
                   </div>
                   <div className="flex justify-between py-2 border-b border-[#e5e5e5] dark:border-[#2a2a2a]">
                     <span className="text-[#5d5d5d] dark:text-[#8e8e8e]">Cơ sở dữ liệu đám mây:</span>
-                    <span className="font-medium text-[#0d0d0d] dark:text-white">Supabase PostgreSQL (Singapore Region)</span>
+                    <span className="font-medium text-[#0d0d0d] dark:text-white">Cloudflare D1</span>
                   </div>
                   <div className="flex justify-between py-2 border-b border-[#e5e5e5] dark:border-[#2a2a2a]">
                     <span className="text-[#5d5d5d] dark:text-[#8e8e8e]">Kiến trúc công nghệ:</span>
