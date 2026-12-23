@@ -56,6 +56,9 @@ const compressImage = (file: File): Promise<string> => {
 };
 
 const roundControl = 'pointer-events-auto grid size-10 shrink-0 place-items-center rounded-full text-neutral-600 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-neutral-500 hover:bg-black/5 disabled:opacity-45 dark:text-neutral-300 dark:hover:bg-white/10';
+const attachOption = 'group flex w-full cursor-pointer items-center gap-3 rounded-xl p-2 text-left transition-colors hover:bg-black/5 focus-visible:bg-black/5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-neutral-500 dark:hover:bg-white/10 dark:focus-visible:bg-white/10 dark:focus-visible:outline-neutral-400';
+const attachOptionIcon = 'flex size-8 shrink-0 items-center justify-center rounded-lg border border-black/10 bg-neutral-100 text-neutral-900 transition-colors group-hover:bg-neutral-200 group-focus-visible:bg-neutral-200 dark:border-white/10 dark:bg-neutral-800 dark:text-neutral-100 dark:group-hover:bg-neutral-700 dark:group-focus-visible:bg-neutral-700';
+const attachOptionBadge = 'rounded-full bg-neutral-100 px-1.5 py-0.5 text-[9px] font-bold text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200';
 
 export default function FloatingInputIsland() {
   const { sendMessage, stopStreaming, selectedModel, setSelectedModel, isStreaming } = useChat();
@@ -306,7 +309,7 @@ export default function FloatingInputIsland() {
                 id={attachMenuId}
                 className="pointer-events-auto absolute bottom-11 left-0 z-50 w-[min(18rem,calc(100vw_-_3.5rem))] p-1.5 bg-[#ffffff] dark:bg-[#1f1f1f] border border-black/10 dark:border-white/10 rounded-2xl shadow-xl backdrop-blur-lg motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-safe:duration-150"
               >
-                <div className="px-2.5 py-1 text-[11px] font-semibold text-[#8e8e8e] uppercase tracking-wider">
+                <div className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-neutral-600 dark:text-neutral-400">
                   Tùy chọn tải ảnh chẩn đoán
                 </div>
 
@@ -317,15 +320,15 @@ export default function FloatingInputIsland() {
                     setIsAttachMenuOpen(false);
                     setIsCameraOpen(true);
                   }}
-                  className="w-full flex items-center gap-3 p-2 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 text-left transition-colors cursor-pointer group"
+                  className={attachOption}
                 >
-                  <div className="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center border border-emerald-500/20 group-hover:bg-emerald-500 group-hover:text-white transition-all shrink-0">
-                    <Scan className="w-4 h-4" />
+                  <div className={attachOptionIcon}>
+                    <Scan aria-hidden="true" className="size-4" />
                   </div>
                   <div className="flex-1">
                     <div className="text-xs font-semibold text-[#0d0d0d] dark:text-[#ececec] flex items-center justify-between">
                       <span>Ống kính vi thể HD</span>
-                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                      <span className={attachOptionBadge}>
                         Khung ngắm AI
                       </span>
                     </div>
@@ -342,15 +345,15 @@ export default function FloatingInputIsland() {
                     setIsAttachMenuOpen(false);
                     handleNativeCameraClick();
                   }}
-                  className="w-full flex items-center gap-3 p-2 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 text-left transition-colors cursor-pointer group"
+                  className={attachOption}
                 >
-                  <div className="w-8 h-8 rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center border border-indigo-500/20 group-hover:bg-indigo-500 group-hover:text-white transition-all shrink-0">
-                    <Smartphone className="w-4 h-4" />
+                  <div className={attachOptionIcon}>
+                    <Smartphone aria-hidden="true" className="size-4" />
                   </div>
                   <div className="flex-1">
                     <div className="text-xs font-semibold text-[#0d0d0d] dark:text-[#ececec] flex items-center justify-between">
                       <span>Máy ảnh điện thoại</span>
-                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-600 dark:text-indigo-400">
+                      <span className={attachOptionBadge}>
                         Nhanh 1-chạm
                       </span>
                     </div>
@@ -367,10 +370,10 @@ export default function FloatingInputIsland() {
                     setIsAttachMenuOpen(false);
                     handleFileClick();
                   }}
-                  className="w-full flex items-center gap-3 p-2 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 text-left transition-colors cursor-pointer group"
+                  className={attachOption}
                 >
-                  <div className="w-8 h-8 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center border border-blue-500/20 group-hover:bg-blue-500 group-hover:text-white transition-all shrink-0">
-                    <ImageIcon className="w-4 h-4" />
+                  <div className={attachOptionIcon}>
+                    <ImageIcon aria-hidden="true" className="size-4" />
                   </div>
                   <div className="flex-1">
                     <div className="text-xs font-semibold text-[#0d0d0d] dark:text-[#ececec]">
