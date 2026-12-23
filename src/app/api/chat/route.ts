@@ -4,6 +4,7 @@ import { searchCropKnowledge } from '@/lib/cropSearch';
 import { executeTavilySearch } from '@/lib/tavilySearch';
 import { SEGMENT_CROP_LESION_TOOL } from '@/lib/aiTools';
 import { segmentAndAnnotateCropLesion } from '@/lib/visionSegmentation';
+import { resolveChatGatewayModel } from '@/lib/chatModels';
 
 export const runtime = 'nodejs';
 
@@ -27,7 +28,6 @@ const AI_GATEWAY_KEY =
   process.env.AI_GATEWAY_KEY ||
   process.env.NINEROUTER_API_KEY ||
   '';
-const LOCKED_MODEL = process.env.DEFAULT_MODEL || 'ag/gemini-4-hydrogen-high';
 
 // Definition of In-Context Pathology Database Search Tool
 const SEARCH_CROP_DATABASE_TOOL = {
@@ -161,8 +161,7 @@ export async function POST(req: NextRequest) {
     ...conversationalMessages,
   ];
 
-  const targetModel =
-    model === 'ag/gemini-3.8-flash' ? 'ag/gemini-3.8-flash' : LOCKED_MODEL;
+  const targetModel = resolveChatGatewayModel(model, process.env.DEFAULT_MODEL);
 
   let isCancelled = false;
   let keepAliveInterval: NodeJS.Timeout | null = null;

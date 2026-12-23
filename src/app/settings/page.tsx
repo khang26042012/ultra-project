@@ -31,32 +31,35 @@ import {
 import TankMixModal from '@/components/tankMix/TankMixModal';
 import AuthModal from '@/components/modals/AuthModal';
 import { ThemeMode, FontSizeOption } from '@/types/chat';
+import { AVAILABLE_MODELS, HYDROGEN_LOW } from '@/lib/chatModels';
+
+function SettingsItemIcon({ children }: { children: React.ReactNode }) {
+  return (
+    <div
+      aria-hidden="true"
+      className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-neutral-100 text-[#0d0d0d] dark:bg-neutral-800 dark:text-white"
+    >
+      {children}
+    </div>
+  );
+}
 
 function SettingsInfoRow({
   icon,
   label,
   value,
   longValue = false,
-  highlight = false,
+  highlightValue = false,
 }: {
   icon: React.ReactNode;
   label: string;
   value: string;
   longValue?: boolean;
-  highlight?: boolean;
+  highlightValue?: boolean;
 }) {
   return (
     <div className="flex items-start gap-3 p-3.5 text-left">
-      <div
-        aria-hidden="true"
-        className={`flex size-8 shrink-0 items-center justify-center rounded-xl ${
-          highlight
-            ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40 dark:text-emerald-400'
-            : 'bg-neutral-100 text-[#0d0d0d] dark:bg-neutral-800 dark:text-white'
-        }`}
-      >
-        {icon}
-      </div>
+      <SettingsItemIcon>{icon}</SettingsItemIcon>
       <div
         className={`flex min-h-8 min-w-0 flex-1 ${
           longValue
@@ -71,7 +74,7 @@ function SettingsInfoRow({
           className={`min-w-0 max-w-full text-xs leading-4 wrap-anywhere ${
             longValue ? 'text-left sm:flex-1 sm:text-right' : 'text-left'
           } ${
-            highlight
+            highlightValue
               ? 'font-medium text-emerald-700 dark:text-emerald-400'
               : 'text-[#737373] dark:text-[#8e8e8e]'
           }`}
@@ -231,10 +234,8 @@ function SettingsView() {
     theme === 'light' ? 'Chế độ Sáng' : theme === 'dark' ? 'Chế độ Tối' : 'Theo Hệ thống';
   const fontLabel =
     fontSize === 'small' ? 'Nhỏ (13px)' : fontSize === 'large' ? 'Lớn (17px)' : 'Vừa (15px)';
-  const modelLabel =
-    selectedModel === 'ag/gemini-3.8-flash'
-      ? 'Gemini 3.8 Flash (Nhanh)'
-      : 'Gemini 3.8 Flash High (Lâm sàng)';
+  const currentModel = AVAILABLE_MODELS.find(({ id }) => id === selectedModel) ?? AVAILABLE_MODELS[0];
+  const modelLabel = `${currentModel.name} (${currentModel.id === HYDROGEN_LOW ? 'Nhanh' : 'Lâm sàng'})`;
 
   const q = searchQuery.toLowerCase().trim();
 
@@ -331,9 +332,9 @@ function SettingsView() {
                     className="w-full flex items-center justify-between p-3.5 hover:bg-[#f2f2f2] dark:hover:bg-[#222222] transition-colors cursor-pointer text-left"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-xl bg-purple-50 dark:bg-purple-950/40 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0">
+                      <SettingsItemIcon>
                         <Sparkles className="w-4 h-4" strokeWidth={1.5} />
-                      </div>
+                      </SettingsItemIcon>
                       <div>
                         <div className="text-sm font-medium text-[#0d0d0d] dark:text-white">
                           Cá nhân hóa
@@ -354,9 +355,9 @@ function SettingsView() {
                     className="w-full flex items-center justify-between p-3.5 hover:bg-[#f2f2f2] dark:hover:bg-[#222222] transition-colors cursor-pointer text-left"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+                      <SettingsItemIcon>
                         <Cpu className="w-4 h-4" strokeWidth={1.5} />
-                      </div>
+                      </SettingsItemIcon>
                       <div>
                         <div className="text-sm font-medium text-[#0d0d0d] dark:text-white">
                           Mô hình AI chẩn đoán
@@ -377,9 +378,9 @@ function SettingsView() {
                     className="w-full flex items-center justify-between p-3.5 hover:bg-[#f2f2f2] dark:hover:bg-[#222222] transition-colors cursor-pointer text-left"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                      <SettingsItemIcon>
                         <BookOpen className="w-4 h-4" strokeWidth={1.5} />
-                      </div>
+                      </SettingsItemIcon>
                       <div>
                         <div className="text-sm font-medium text-[#0d0d0d] dark:text-white">
                           Kho tri thức bệnh học
@@ -441,9 +442,9 @@ function SettingsView() {
                     className="w-full flex items-center justify-between p-3.5 hover:bg-[#f2f2f2] dark:hover:bg-[#222222] transition-colors cursor-pointer text-left"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-xl bg-neutral-100 dark:bg-neutral-800 text-[#0d0d0d] dark:text-white flex items-center justify-center shrink-0">
+                      <SettingsItemIcon>
                         <ShieldCheck className="w-4 h-4" strokeWidth={1.5} />
-                      </div>
+                      </SettingsItemIcon>
                       <span className="text-sm font-medium text-[#0d0d0d] dark:text-white">
                         Đổi mật khẩu / Bảo mật
                       </span>
@@ -462,9 +463,9 @@ function SettingsView() {
                     className="w-full flex items-center justify-between p-3.5 hover:bg-red-50/50 dark:hover:bg-red-950/20 transition-colors cursor-pointer text-left text-red-600 dark:text-red-400 font-medium text-sm"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-xl bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 flex items-center justify-center shrink-0">
+                      <SettingsItemIcon>
                         <LogOut className="w-4 h-4" strokeWidth={1.5} />
-                      </div>
+                      </SettingsItemIcon>
                       <span>Đăng xuất tài khoản</span>
                     </div>
                   </button>
@@ -494,9 +495,9 @@ function SettingsView() {
                     className="w-full flex items-center justify-between p-3.5 hover:bg-[#f2f2f2] dark:hover:bg-[#222222] transition-colors cursor-pointer text-left"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                      <SettingsItemIcon>
                         <Palette className="w-4 h-4" strokeWidth={1.5} />
-                      </div>
+                      </SettingsItemIcon>
                       <div>
                         <div className="text-sm font-medium text-[#0d0d0d] dark:text-white">
                           Giao diện hiển thị
@@ -517,9 +518,9 @@ function SettingsView() {
                     className="w-full flex items-center justify-between p-3.5 hover:bg-[#f2f2f2] dark:hover:bg-[#222222] transition-colors cursor-pointer text-left"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-cyan-950/40 text-cyan-600 dark:text-cyan-400 flex items-center justify-center shrink-0">
+                      <SettingsItemIcon>
                         <Type className="w-4 h-4" strokeWidth={1.5} />
-                      </div>
+                      </SettingsItemIcon>
                       <div>
                         <div className="text-sm font-medium text-[#0d0d0d] dark:text-white">
                           Cỡ chữ văn bản
@@ -536,9 +537,9 @@ function SettingsView() {
                 {matchesSearch('tra cứu web') && (
                   <div className="flex items-center justify-between p-3.5 text-left">
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+                      <SettingsItemIcon>
                         <Globe className="w-4 h-4" strokeWidth={1.5} />
-                      </div>
+                      </SettingsItemIcon>
                       <div>
                         <div className="text-sm font-medium text-[#0d0d0d] dark:text-white">
                           Tự động tra cứu Web
@@ -568,9 +569,9 @@ function SettingsView() {
                 {matchesSearch('bám đáy') && (
                   <div className="flex items-center justify-between p-3.5 text-left">
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                      <SettingsItemIcon>
                         <Radio className="w-4 h-4" strokeWidth={1.5} />
-                      </div>
+                      </SettingsItemIcon>
                       <div>
                         <div className="text-sm font-medium text-[#0d0d0d] dark:text-white">
                           Tự động bám đáy khi chat
@@ -603,9 +604,9 @@ function SettingsView() {
                     className="w-full flex items-center justify-between p-3.5 hover:bg-[#f2f2f2] dark:hover:bg-[#222222] transition-colors cursor-pointer text-left"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-xl bg-teal-50 dark:bg-teal-950/40 text-teal-600 dark:text-teal-400 flex items-center justify-center shrink-0">
+                      <SettingsItemIcon>
                         <Download className="w-4 h-4" strokeWidth={1.5} />
-                      </div>
+                      </SettingsItemIcon>
                       <div>
                         <div className="text-sm font-medium text-[#0d0d0d] dark:text-white">
                           Xuất dữ liệu hội thoại JSON
@@ -626,12 +627,12 @@ function SettingsView() {
                     className="w-full flex items-center justify-between p-3.5 hover:bg-red-50/50 dark:hover:bg-red-950/20 transition-colors cursor-pointer text-left text-red-600 dark:text-red-400 font-medium text-sm"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-xl bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 flex items-center justify-center shrink-0">
+                      <SettingsItemIcon>
                         <Trash2 className="w-4 h-4" strokeWidth={1.5} />
-                      </div>
+                      </SettingsItemIcon>
                       <span>Xóa toàn bộ lịch sử trò chuyện</span>
                     </div>
-                    <ChevronRight className="w-4 h-4 text-red-400 shrink-0" strokeWidth={1.5} />
+                    <ChevronRight className="w-4 h-4 text-[#8e8e8e] shrink-0" strokeWidth={1.5} />
                   </button>
                 )}
               </div>
@@ -680,7 +681,7 @@ function SettingsView() {
                     icon={<ShieldCheck className="size-4" strokeWidth={1.5} />}
                     label="Tiêu chuẩn can thiệp"
                     value="An toàn sinh học VietGAP"
-                    highlight
+                    highlightValue
                   />
                 )}
               </div>
@@ -804,55 +805,38 @@ function SettingsView() {
             </div>
 
             <div className="space-y-2 text-xs">
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedModel('ag/gemini-4-hydrogen-high');
-                  setActiveModal(null);
-                }}
-                className={`w-full p-3 rounded-2xl border text-left transition-all cursor-pointer flex items-center justify-between ${
-                  selectedModel === 'ag/gemini-4-hydrogen-high'
-                    ? 'border-[#0d0d0d] dark:border-white bg-[#f7f7f7] dark:bg-[#2a2a2a]'
-                    : 'border-[#e5e5e5] dark:border-[#333]'
-                }`}
-              >
-                <div>
-                  <div className="font-semibold text-sm text-[#0d0d0d] dark:text-white">
-                    Gemini 4 Hydrogen High
-                  </div>
-                  <div className="text-[11px] text-[#737373] dark:text-[#8e8e8e] mt-0.5">
-                    Suy luận lâm sàng sâu, bóc tách ca bệnh kép (Khuyên dùng)
-                  </div>
-                </div>
-                {selectedModel === 'ag/gemini-4-hydrogen-high' && (
-                  <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" strokeWidth={1.5} />
-                )}
-              </button>
+              {AVAILABLE_MODELS.map(({ id, name, description }) => {
+                const selected = selectedModel === id;
 
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedModel('ag/gemini-3.8-flash');
-                  setActiveModal(null);
-                }}
-                className={`w-full p-3 rounded-2xl border text-left transition-all cursor-pointer flex items-center justify-between ${
-                  selectedModel === 'ag/gemini-3.8-flash'
-                    ? 'border-[#0d0d0d] dark:border-white bg-[#f7f7f7] dark:bg-[#2a2a2a]'
-                    : 'border-[#e5e5e5] dark:border-[#333]'
-                }`}
-              >
-                <div>
-                  <div className="font-semibold text-sm text-[#0d0d0d] dark:text-white">
-                    Gemini 3.8 Flash
-                  </div>
-                  <div className="text-[11px] text-[#737373] dark:text-[#8e8e8e] mt-0.5">
-                    Phản hồi siêu tốc cho câu hỏi thường gặp
-                  </div>
-                </div>
-                {selectedModel === 'ag/gemini-3.8-flash' && (
-                  <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" strokeWidth={1.5} />
-                )}
-              </button>
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => {
+                      setSelectedModel(id);
+                      setActiveModal(null);
+                    }}
+                    className={`w-full p-3 rounded-2xl border text-left transition-all cursor-pointer flex items-center justify-between ${
+                      selected
+                        ? 'border-[#0d0d0d] dark:border-white bg-[#f7f7f7] dark:bg-[#2a2a2a]'
+                        : 'border-[#e5e5e5] dark:border-[#333]'
+                    }`}
+                  >
+                    <div>
+                      <div className="font-semibold text-sm text-[#0d0d0d] dark:text-white">
+                        {name}
+                      </div>
+                      <div className="text-[11px] text-[#737373] dark:text-[#8e8e8e] mt-0.5">
+                        {description}
+                      </div>
+                    </div>
+                    {selected && (
+                      <Check className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" strokeWidth={1.5} />
+                    )}
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>

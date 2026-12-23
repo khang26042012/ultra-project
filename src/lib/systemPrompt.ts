@@ -2,7 +2,7 @@
 // Đề tài nghiên cứu khoa học kỹ thuật - Hệ thống nông nghiệp thông minh AgriVision
 
 export const AGRIVISION_MASTER_SYSTEM_PROMPT = `# 🌾 BÁC SĨ CÂY TRỒNG AGRIVISION — TRỢ LÝ NÔNG NGHIỆP THÔNG MINH NAM BỘ
-# Mô hình: Google Gemini 3.8 Flash High (Reasoning & In-Context Plant Pathology)
+# Phạm vi: suy luận và chẩn đoán bệnh học thực vật dựa trên ngữ cảnh
 
 ---
 

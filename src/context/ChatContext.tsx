@@ -1,24 +1,12 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
-import { Conversation, Message, ModelOption, ThemeMode, User, SearchSource, FontSizeOption, ChatContextType } from '@/types/chat';
+import { Conversation, Message, ThemeMode, User, SearchSource, FontSizeOption, ChatContextType } from '@/types/chat';
 import { getInitials, generateId, safeSetLocalStorage } from '@/lib/utils';
 
-export const AVAILABLE_MODELS: ModelOption[] = [
-  {
-    id: 'ag/gemini-4-hydrogen-high',
-    name: 'Gemini 4 Hydrogen High',
-    description: 'Mô hình suy luận lâm sàng chuyên sâu, bóc tách ca bệnh kép và tra cứu Web thời gian thực',
-    badge: 'Khuyên dùng',
-    isDefault: true,
-  },
-  {
-    id: 'ag/gemini-3.8-flash',
-    name: 'Gemini 3.8 Flash',
-    description: 'Mô hình phản hồi siêu tốc, trả lời nhanh cho các câu hỏi phổ thông',
-    badge: 'Nhanh',
-  },
-];
+import { CHAT_MODEL_STORAGE_KEY, HYDROGEN_HIGH, normalizeChatModel, type ChatModelId } from '@/lib/chatModels';
+
+export { AVAILABLE_MODELS } from '@/lib/chatModels';
 
 const INITIAL_CONVERSATIONS: Conversation[] = [];
 
@@ -28,7 +16,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [conversations, setConversations] = useState<Conversation[]>(INITIAL_CONVERSATIONS);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
-  const [selectedModel, setSelectedModel] = useState<string>('ag/gemini-4-hydrogen-high');
+  const [selectedModel, setSelectedModelState] = useState<ChatModelId>(HYDROGEN_HIGH);
   const [theme, setThemeState] = useState<ThemeMode>('light');
   const [fontSize, setFontSizeState] = useState<FontSizeOption>('medium');
   const [isWebSearchEnabled, setIsWebSearchEnabledState] = useState<boolean>(true);
@@ -48,6 +36,38 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   conversationsRef.current = conversations;
   const isHydratedRef = useRef<boolean>(false);
   const hydratedUserIdRef = useRef<string | null>(null);
+
+  const selectedModelRef = useRef<ChatModelId>(HYDROGEN_HIGH);
+
+  const applySelectedModel = useCallback((value: unknown) => {
+    const model = normalizeChatModel(value);
+    selectedModelRef.current = model;
+    setSelectedModelState(model);
+    return model;
+  }, []);
+
+  const setSelectedModel = useCallback((value: string) => {
+    const model = applySelectedModel(value);
+    try {
+      localStorage.setItem(CHAT_MODEL_STORAGE_KEY, model);
+    } catch {}
+  }, [applySelectedModel]);
+
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem(CHAT_MODEL_STORAGE_KEY);
+      if (stored) {
+        const model = applySelectedModel(stored);
+        if (model !== stored) localStorage.setItem(CHAT_MODEL_STORAGE_KEY, model);
+      }
+    } catch {}
+
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === CHAT_MODEL_STORAGE_KEY) applySelectedModel(event.newValue);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [applySelectedModel]);
 
   // Safe client-only read for custom avatar to prevent Hydration Mismatch
   useEffect(() => {
@@ -115,7 +135,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
             id: conv.id,
             userId,
             title: conv.title,
-            model: selectedModel,
+            model: selectedModelRef.current,
             isPinned: Boolean(conv.isPinned),
             group: conv.group || 'Today',
             updatedAt: conv.updatedAt || new Date().toISOString(),
@@ -126,7 +146,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         console.warn('D1 conversation sync error:', err);
       }
     },
-    [selectedModel]
+    []
   );
 
   const syncMessageToD1 = useCallback(async (convId: string, msg: Message) => {
@@ -899,7 +919,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: selectedModel || 'ag/gemini-4-hydrogen-high',
+          model: selectedModelRef.current,
           messages: apiMessages,
           webSearchEnabled: isWebSearchEnabled,
         }),

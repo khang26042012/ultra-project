@@ -20,6 +20,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { ThemeMode, FontSizeOption } from '@/types/chat';
+import { AVAILABLE_MODELS } from '@/lib/chatModels';
 
 type TabType = 'general' | 'display' | 'model' | 'data' | 'about';
 
@@ -308,20 +309,7 @@ export default function SettingsModal() {
                     Lựa chọn bộ máy suy luận nông nghiệp phù hợp với nhu cầu thực tế của nhà nông.
                   </p>
                   <div className="space-y-2.5">
-                    {[
-                      {
-                        id: 'ag/gemini-4-hydrogen-high',
-                        name: 'ag/gemini-4-hydrogen-high (Mặc định)',
-                        badge: 'Khuyên dùng',
-                        desc: 'Suy luận bệnh học chuyên sâu, hỗ trợ chuỗi tư duy reasoning_content và phác đồ điều trị đa giai đoạn.',
-                      },
-                      {
-                        id: 'ag/gemini-3.8-flash',
-                        name: 'ag/gemini-3.8-flash',
-                        badge: 'Tốc độ cao',
-                        desc: 'Phản hồi nhanh siêu tốc, phù hợp tra cứu tức thì danh mục thuốc BVTV và cách bón phân đơn giản.',
-                      },
-                    ].map((m) => {
+                    {AVAILABLE_MODELS.map((m) => {
                       const isSelected = selectedModel === m.id;
                       return (
                         <div
@@ -355,7 +343,7 @@ export default function SettingsModal() {
                             </span>
                           </div>
                           <p className="text-xs text-[#666666] dark:text-[#a0a0a0] pl-6 leading-relaxed">
-                            {m.desc}
+                            {m.description}
                           </p>
                         </div>
                       );
