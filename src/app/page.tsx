@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
+import React, { useRef } from 'react';
 import { ChatProvider, useChat } from '@/context/ChatContext';
 import AppSidebar, { SidebarControls, useMobileSidebar } from '@/components/sidebar/AppSidebar';
 import EmptyState from '@/components/chat/EmptyState';
 import MessageList from '@/components/chat/MessageList';
 import FloatingInputIsland from '@/components/input/FloatingInputIsland';
+import { useComposerViewport } from '@/components/input/useComposerViewport';
 import HelpModal from '@/components/modals/HelpModal';
 import UpgradeModal from '@/components/modals/UpgradeModal';
 import AuthModal from '@/components/modals/AuthModal';
@@ -16,38 +17,12 @@ function ChatApp() {
   const sidebarTrigger = useRef<HTMLButtonElement>(null);
   const viewportRoot = useRef<HTMLDivElement>(null);
 
-  // On browsers which resize only the visual viewport for the keyboard, keep
-  // the bottom composer inside that visible area. Do not move it during pinch zoom.
-  useEffect(() => {
-    const root = viewportRoot.current;
-    const viewport = window.visualViewport;
-    if (!root || !viewport) return;
-    let frame = 0;
-    const update = () => {
-      if (frame) cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        if (Math.abs(viewport.scale - 1) < 0.02 && window.innerHeight - viewport.height > 65) {
-          root.style.setProperty('--agrivision-chat-height', `${Math.round(viewport.height)}px`);
-        } else {
-          root.style.removeProperty('--agrivision-chat-height');
-        }
-      });
-    };
-    update();
-    viewport.addEventListener('resize', update);
-    window.addEventListener('resize', update);
-    return () => {
-      cancelAnimationFrame(frame);
-      viewport.removeEventListener('resize', update);
-      window.removeEventListener('resize', update);
-      root.style.removeProperty('--agrivision-chat-height');
-    };
-  }, []);
+  useComposerViewport(viewportRoot);
 
   const hasMessages = activeConversation && activeConversation.messages.length > 0;
 
   return (
-    <div ref={viewportRoot} className="flex h-[var(--agrivision-chat-height,100dvh)] w-screen overflow-hidden bg-[#ffffff] dark:bg-[#171717] text-[#0d0d0d] dark:text-[#ececec] no-scrollbar">
+    <div ref={viewportRoot} data-testid="chat-viewport" className="group/chat relative top-[var(--agrivision-chat-top,0px)] flex h-[var(--agrivision-chat-height,100dvh)] w-screen overflow-hidden bg-[#ffffff] dark:bg-[#171717] text-[#0d0d0d] dark:text-[#ececec] no-scrollbar">
       <AppSidebar isMobile={isMobile} triggerRef={sidebarTrigger} />
 
       <div

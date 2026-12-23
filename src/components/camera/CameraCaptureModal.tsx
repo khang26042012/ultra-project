@@ -1,28 +1,8 @@
 'use client';
 
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import {
-  Camera,
-  RefreshCw,
-  Zap,
-  ZapOff,
-  X,
-  Check,
-  RotateCcw,
-  AlertCircle,
-  Image as ImageIcon,
-  Scan,
-  ShieldAlert,
-  ArrowUp,
-  Settings,
-  HelpCircle,
-  ChevronDown,
-  ChevronUp,
-  ExternalLink,
-  Sparkles,
-} from 'lucide-react';
-import gsap from 'gsap';
+import { Camera, Check, Image as ImageIcon, RefreshCw, RotateCcw, X, Zap, ZapOff } from 'lucide-react';
 
 interface CameraCaptureModalProps {
   isOpen: boolean;
@@ -31,774 +11,464 @@ interface CameraCaptureModalProps {
   onSwitchToUpload?: () => void;
 }
 
-// Client-side image compressor for native camera fallback
-const compressFile = (file: File): Promise<string> => {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        let width = img.width;
-        let height = img.height;
-        const maxDim = 1600; // High resolution for pathology diagnosis
+type Facing = 'environment' | 'user';
+type Dimensions = { width: number; height: number };
+type Photo = Dimensions & { image: string };
+type Phase = 'opening' | 'live' | 'processing' | 'review' | 'unavailable';
+type TorchCapabilities = MediaTrackCapabilities & { torch?: boolean };
+type TorchConstraint = MediaTrackConstraintSet & { torch: boolean };
 
-        if (width > maxDim || height > maxDim) {
-          if (width > height) {
-            height = Math.round((height * maxDim) / width);
-            width = maxDim;
-          } else {
-            width = Math.round((width * maxDim) / height);
-            height = maxDim;
-          }
-        }
+const iconButton = 'grid min-h-11 min-w-11 shrink-0 place-items-center rounded-full text-neutral-200 transition-colors enabled:hover:bg-white/10 enabled:active:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-35';
+const actionButton = 'flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-40';
 
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(img, 0, 0, width, height);
-          const base64 = canvas.toDataURL('image/jpeg', 0.92);
-          // Free canvas backing store memory on mobile WebKit
-          ctx.clearRect(0, 0, width, height);
-          canvas.width = 0;
-          canvas.height = 0;
-          resolve(base64);
-        } else {
-          resolve(e.target?.result as string);
-        }
-      };
-      img.onerror = () => reject(new Error('Không thể đọc ảnh chụp'));
-      img.src = e.target?.result as string;
-    };
-    reader.onerror = () => reject(new Error('Không thể tải tệp'));
-    reader.readAsDataURL(file);
-  });
-};
+function stopTracks(stream: MediaStream | null) {
+  for (const track of stream?.getTracks() || []) {
+    try { track.stop(); } catch {}
+  }
+}
 
-export default function CameraCaptureModal({
-  isOpen,
-  onClose,
-  onCapture,
-  onSwitchToUpload,
-}: CameraCaptureModalProps) {
+function drawPhoto(source: CanvasImageSource, width: number, height: number, mirror: boolean, maxEdge?: number): Photo {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) {
+    throw new Error('Invalid photo dimensions');
+  }
+  const ratio = maxEdge ? Math.min(1, maxEdge / Math.max(width, height)) : 1;
+  const w = Math.max(1, Math.round(width * ratio));
+  const h = Math.max(1, Math.round(height * ratio));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  try {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas unavailable');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    if (mirror) { ctx.translate(w, 0); ctx.scale(-1, 1); }
+    ctx.drawImage(source, 0, 0, w, h);
+    const image = canvas.toDataURL('image/jpeg', .92);
+    if (!image.startsWith('data:image/jpeg;base64,')) throw new Error('Unable to encode photo');
+    return { image, width: w, height: h };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
+async function readPhoto(file: File): Promise<Photo> {
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () => reject(new Error('Unable to decode photo'));
+      image.src = url;
+    });
+    return drawPhoto(image, image.naturalWidth, image.naturalHeight, false, 1600);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function cameraError(error: unknown) {
+  const name = (error as { name?: string } | null)?.name;
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+    return 'Máy ảnh chưa được cấp quyền. Hãy cho phép truy cập trong cài đặt của trình duyệt rồi thử lại.';
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return 'Thiết bị không có máy ảnh khả dụng.';
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError') {
+    return 'Máy ảnh có thể đang được ứng dụng khác sử dụng. Hãy thử lại.';
+  }
+  return 'Không thể mở máy ảnh. Bạn vẫn có thể chọn ảnh hoặc mở máy ảnh thiết bị.';
+}
+
+export default function CameraCaptureModal(props: CameraCaptureModalProps) {
   const [mounted, setMounted] = useState(false);
-  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
+  useEffect(() => { setMounted(true); }, []);
+  // Session lifetime follows visibility, not inline parent callback identity.
+  return mounted && props.isOpen ? createPortal(<CameraSession {...props} />, document.body) : null;
+}
+
+function CameraSession({ onClose, onCapture, onSwitchToUpload }: CameraCaptureModalProps) {
+  const [phase, setPhase] = useState<Phase>('opening');
+  const [facing, setFacing] = useState<Facing>('environment');
+  const [mirror, setMirror] = useState(false);
+  const [resolution, setResolution] = useState<Dimensions | null>(null);
+  const [frameReady, setFrameReady] = useState(false);
+  const [photo, setPhoto] = useState<Photo | null>(null);
+  const [error, setError] = useState('');
   const [torchAvailable, setTorchAvailable] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
-  const [resolution, setResolution] = useState<{ width: number; height: number } | null>(null);
-
-  const isOpenRef = useRef(isOpen);
-  useEffect(() => {
-    isOpenRef.current = isOpen;
-  }, [isOpen]);
-  const [capturedImage, setCapturedImage] = useState<string | null>(null);
-  const [capturedResolution, setCapturedResolution] = useState<{ width: number; height: number } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [isInitializing, setIsInitializing] = useState(false);
-  const [showGuide, setShowGuide] = useState(true);
-  const [isPermissionDenied, setIsPermissionDenied] = useState(false);
-
+  const [torchPending, setTorchPending] = useState(false);
+  const [notice, setNotice] = useState('');
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const modalRef = useRef<HTMLDivElement>(null);
-  const flashRef = useRef<HTMLDivElement>(null);
-  const nativeCameraInputRef = useRef<HTMLInputElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const nativeRef = useRef<HTMLInputElement>(null);
+  const galleryRef = useRef<HTMLInputElement>(null);
+  const generation = useRef(0);
+  const alive = useRef(false);
+  const closeCallback = useRef(onClose);
+  closeCallback.current = onClose;
 
-  useEffect(() => {
-    setMounted(true);
+  const releaseHardware = useCallback(() => {
+    const stream = streamRef.current;
+    streamRef.current = null;
+    stopTracks(stream);
+    if (videoRef.current) videoRef.current.srcObject = null;
   }, []);
 
-  // Stop camera tracks cleanly
-  const stopCamera = useCallback(() => {
-    if (streamRef.current) {
-      try {
-        streamRef.current.getTracks().forEach((track) => {
-          track.stop();
-        });
-      } catch (err) {
-        console.error('Lỗi khi dừng camera:', err);
-      }
-      streamRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
+  const invalidate = useCallback(() => {
+    generation.current++;
+    releaseHardware();
+  }, [releaseHardware]);
+
+  const dismiss = useCallback(() => {
+    invalidate();
+    closeCallback.current();
+  }, [invalidate]);
+
+  const startCamera = useCallback(async (requestedFacing: Facing, switching = false) => {
+    invalidate();
+    const ticket = generation.current;
+    const current = () => alive.current && generation.current === ticket;
+    if (!current()) return;
+    setFacing(requestedFacing);
+    setMirror(requestedFacing === 'user');
+    setPhase('opening');
+    setPhoto(null);
+    setResolution(null);
+    setFrameReady(false);
+    setError('');
+    setNotice('');
     setTorchOn(false);
     setTorchAvailable(false);
-  }, []);
+    setTorchPending(false);
 
-  // Start camera with tiered high-resolution constraints
-  const startCamera = useCallback(
-    async (facing: 'environment' | 'user') => {
-      stopCamera();
-      setError(null);
-      setIsPermissionDenied(false);
-      setResolution(null);
-      setIsInitializing(true);
-
-      if (typeof navigator === 'undefined' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        setError('Trình duyệt của bạn không hỗ trợ Camera Web API trực tiếp. Vui lòng sử dụng tính năng chụp bằng máy ảnh thiết bị.');
-        setIsInitializing(false);
-        return;
-      }
-
-      // Query permissions API if available to detect state
-      if (typeof navigator.permissions !== 'undefined' && navigator.permissions.query) {
-        try {
-          const perm = await navigator.permissions.query({ name: 'camera' as any });
-          if (perm.state === 'denied') {
-            setIsPermissionDenied(true);
-            setError('Quyền truy cập máy ảnh đang bị chặn trên trình duyệt.');
-            setIsInitializing(false);
-            return;
-          }
-        } catch {
-          // Some browsers do not support querying camera permission
-        }
-      }
-
-      // Constraints tiers: 4K Ultra HD -> 1080p Full HD -> Standard
-      const constraintTiers: MediaStreamConstraints[] = [
-        {
-          audio: false,
-          video: {
-            facingMode: { ideal: facing },
-            width: { min: 1280, ideal: 3840, max: 4096 },
-            height: { min: 720, ideal: 2160, max: 2160 },
-            aspectRatio: { ideal: 4 / 3 },
-          },
-        },
-        {
-          audio: false,
-          video: {
-            facingMode: { ideal: facing },
-            width: { min: 1280, ideal: 1920 },
-            height: { min: 720, ideal: 1080 },
-          },
-        },
-        {
-          audio: false,
-          video: {
-            facingMode: { ideal: facing },
-          },
-        },
-        {
-          audio: false,
-          video: true,
-        },
-      ];
-
-      let activeStream: MediaStream | null = null;
-      let lastErr: any = null;
-
-      for (const constraints of constraintTiers) {
-        try {
-          const stream = await navigator.mediaDevices.getUserMedia(constraints);
-          // If modal was closed while waiting for userMedia permission, stop tracks immediately
-          if (!isOpenRef.current) {
-            stream.getTracks().forEach((track) => track.stop());
-            setIsInitializing(false);
-            return;
-          }
-          activeStream = stream;
-          if (activeStream) break;
-        } catch (err: any) {
-          lastErr = err;
-        }
-      }
-
-      if (!activeStream) {
-        console.error('Không thể mở camera:', lastErr);
-        if (
-          lastErr?.name === 'NotAllowedError' ||
-          lastErr?.name === 'PermissionDeniedError' ||
-          lastErr?.message?.toLowerCase().includes('denied')
-        ) {
-          setIsPermissionDenied(true);
-          setError('Quyền truy cập camera bị từ chối hoặc đang bị chặn trên trình duyệt.');
-        } else if (lastErr?.name === 'NotFoundError' || lastErr?.name === 'DevicesNotFoundError') {
-          setError('Không tìm thấy camera khả dụng trên thiết bị này.');
-        } else {
-          setError('Lỗi khởi tạo máy ảnh: ' + (lastErr?.message || 'Không thể kết nối cảm biến'));
-        }
-        setIsInitializing(false);
-        return;
-      }
-
-      streamRef.current = activeStream;
-
-      // Check torch capability
-      try {
-        const track = activeStream.getVideoTracks()[0];
-        if (track) {
-          const caps = (track.getCapabilities ? track.getCapabilities() : {}) as any;
-          if (caps && caps.torch) {
-            setTorchAvailable(true);
-          }
-        }
-      } catch (e) {
-        console.log('Torch check not supported:', e);
-      }
-
-      if (videoRef.current) {
-        videoRef.current.srcObject = activeStream;
-        videoRef.current
-          .play()
-          .then(() => {
-            setIsInitializing(false);
-          })
-          .catch((e) => {
-            console.log('Play stream notice:', e);
-            setIsInitializing(false);
-          });
-      } else {
-        setIsInitializing(false);
-      }
-    },
-    [stopCamera]
-  );
-
-  // Directly trigger browser permission prompt through a direct user click
-  const handleRequestPermission = async () => {
-    setIsInitializing(true);
-    setError(null);
-    try {
-      // Direct simple constraint request on user click triggers browser prompt
-      const testStream = await navigator.mediaDevices.getUserMedia({ video: true });
-      // If user allowed, stop test stream and run full high-res start
-      testStream.getTracks().forEach((t) => t.stop());
-      setIsPermissionDenied(false);
-      await startCamera(facingMode);
-    } catch (err: any) {
-      console.error('User permission request rejected:', err);
-      setIsPermissionDenied(true);
-      setError('Quyền truy cập máy ảnh đang bị chặn trên trình duyệt.');
-      setIsInitializing(false);
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError('Trình duyệt không hỗ trợ máy ảnh trực tiếp. Bạn có thể mở máy ảnh thiết bị hoặc chọn ảnh.');
+      setPhase('unavailable');
+      return;
     }
-  };
-
-  // Trigger Native Camera App Fallback via HTML5 capture="environment"
-  const handleOpenNativeCamera = () => {
-    if (nativeCameraInputRef.current) {
-      nativeCameraInputRef.current.click();
-    }
-  };
-
-  // Handle image taken from native camera app
-  const handleNativeCameraFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (files && files.length > 0) {
-      const file = files[0];
-      // Reset input value immediately so user can retake the exact same photo
-      e.target.value = '';
+    const preferred = switching ? { exact: requestedFacing } : { ideal: requestedFacing };
+    const constraints: MediaStreamConstraints[] = [
+      { audio: false, video: { facingMode: preferred, width: { ideal: 3840 }, height: { ideal: 2160 } } },
+      { audio: false, video: { facingMode: { ideal: requestedFacing }, width: { ideal: 1920 }, height: { ideal: 1080 } } },
+      { audio: false, video: true },
+    ];
+    let stream: MediaStream | null = null;
+    let lastError: unknown;
+    for (const tier of constraints) {
+      if (!current()) return;
       try {
-        setIsInitializing(true);
-        const compressedBase64 = await compressFile(file);
-        const timestamp = new Date().toISOString().replace(/[-:T.]/g, '').slice(0, 14);
-        const fileName = 'Chup_MayAnh_' + timestamp + '.jpg';
-        setCapturedImage(compressedBase64);
-        setCapturedResolution({ width: 1600, height: 1200 });
-        setError(null);
+        const acquired = await navigator.mediaDevices.getUserMedia(tier);
+        // A stale permission result must never become another session's stream.
+        if (!current() || !videoRef.current) {
+          stopTracks(acquired);
+          return;
+        }
+        if (!acquired.getVideoTracks().length) {
+          stopTracks(acquired);
+          throw new Error('No video track');
+        }
+        stream = acquired;
+        break;
       } catch (err) {
-        console.error('Lỗi đọc ảnh từ máy ảnh:', err);
-        setError('Không thể xử lý ảnh từ máy ảnh thiết bị.');
-      } finally {
-        setIsInitializing(false);
+        lastError = err;
+        const name = (err as { name?: string } | null)?.name;
+        // Do not prompt repeatedly for a denied permission or occupied device.
+        if (name === 'NotAllowedError' || name === 'PermissionDeniedError' ||
+            name === 'SecurityError' || name === 'NotReadableError' || name === 'TrackStartError') break;
       }
     }
-  };
-
-  // Initialize or teardown when modal opens/closes
-  useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = 'hidden';
-      const handleKeyDown = (e: KeyboardEvent) => {
-        if (e.key === 'Escape') onClose();
-      };
-      window.addEventListener('keydown', handleKeyDown);
-
-      setCapturedImage(null);
-      setCapturedResolution(null);
-      startCamera(facingMode);
-
-      if (modalRef.current) {
-        gsap.fromTo(
-          modalRef.current,
-          { opacity: 0, scale: 0.96 },
-          { opacity: 1, scale: 1, duration: 0.25, ease: 'power2.out' }
-        );
-      }
-
-      return () => {
-        document.body.style.overflow = '';
-        window.removeEventListener('keydown', handleKeyDown);
-        stopCamera();
-      };
-    } else {
-      stopCamera();
+    if (!current()) { stopTracks(stream); return; }
+    if (!stream) {
+      setError(cameraError(lastError));
+      setPhase('unavailable');
+      return;
     }
-  }, [isOpen, onClose, startCamera, stopCamera]);
-
-  // Read actual stream resolution when loaded
-  const handleLoadedMetadata = () => {
-    if (videoRef.current) {
-      const w = videoRef.current.videoWidth;
-      const h = videoRef.current.videoHeight;
-      if (w && h) {
-        setResolution({ width: w, height: h });
-      }
-    }
-  };
-
-  // Switch between Rear and Front camera
-  const handleSwitchCamera = () => {
-    const nextFacing = facingMode === 'environment' ? 'user' : 'environment';
-    setFacingMode(nextFacing);
-    startCamera(nextFacing);
-  };
-
-  // Toggle flash torch
-  const handleToggleTorch = async () => {
-    if (!streamRef.current || !torchAvailable) return;
-    const track = streamRef.current.getVideoTracks()[0];
-    if (!track) return;
-    const nextState = !torchOn;
-    try {
-      await (track as any).applyConstraints({
-        advanced: [{ torch: nextState }],
-      });
-      setTorchOn(nextState);
-    } catch (err) {
-      console.error('Không thể kích hoạt đèn flash:', err);
-    }
-  };
-
-  // Capture high-resolution photo from the live video stream
-  const handleCapture = () => {
-    if (!videoRef.current) return;
     const video = videoRef.current;
-    const w = video.videoWidth || 1920;
-    const h = video.videoHeight || 1080;
+    if (!video) { stopTracks(stream); return; }
 
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    // Flip user camera so selfie doesn't look inverted
-    if (facingMode === 'user') {
-      ctx.translate(w, 0);
-      ctx.scale(-1, 1);
+    streamRef.current = stream;
+    const track = stream.getVideoTracks()[0];
+    try {
+      const actualFacing = track.getSettings?.().facingMode;
+      if (actualFacing === 'user' || actualFacing === 'environment') {
+        setFacing(actualFacing);
+        setMirror(actualFacing === 'user');
+        if (switching && actualFacing !== requestedFacing) setNotice('Thiết bị không có máy ảnh ở hướng này.');
+      }
+      const capabilities = track.getCapabilities?.() as TorchCapabilities | undefined;
+      setTorchAvailable(capabilities?.torch === true);
+    } catch {
+      setTorchAvailable(false);
     }
+    track.addEventListener('ended', () => {
+      if (!current() || streamRef.current !== stream) return;
+      invalidate();
+      setTorchAvailable(false);
+      setTorchOn(false);
+      setFrameReady(false);
+      setResolution(null);
+      setError('Máy ảnh đã ngắt kết nối. Hãy thử lại.');
+      setPhase('unavailable');
+    }, { once: true });
 
-    ctx.drawImage(video, 0, 0, w, h);
-
-    // High quality JPEG (0.94) to preserve fine lesions, fungal spores, and halos
-    const base64 = canvas.toDataURL('image/jpeg', 0.94);
-    // Free canvas backing store memory on mobile WebKit
-    ctx.clearRect(0, 0, w, h);
-    canvas.width = 0;
-    canvas.height = 0;
-    setCapturedImage(base64);
-    setCapturedResolution({ width: w, height: h });
-
-    // Haptic feedback for tactile feel
-    if (typeof navigator !== 'undefined' && navigator.vibrate) {
-      navigator.vibrate(50);
+    try {
+      video.srcObject = stream;
+      await video.play();
+      if (!current() || streamRef.current !== stream) return;
+      if (video.videoWidth > 0 && video.videoHeight > 0) {
+        setResolution({ width: video.videoWidth, height: video.videoHeight });
+      }
+      setFrameReady(video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0);
+      setPhase('live');
+    } catch (err) {
+      if (!current()) return;
+      invalidate();
+      setTorchAvailable(false);
+      setTorchOn(false);
+      setError(cameraError(err));
+      setPhase('unavailable');
     }
+  }, [invalidate]);
 
-    // Shutter flash effect
-    if (flashRef.current) {
-      gsap.fromTo(
-        flashRef.current,
-        { opacity: 0.9 },
-        { opacity: 0, duration: 0.22, ease: 'power2.out' }
-      );
+  useEffect(() => {
+    alive.current = true;
+    const oldOverflow = document.body.style.overflow;
+    const previousFocus = document.activeElement;
+    document.body.style.overflow = 'hidden';
+    closeRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); dismiss(); return; }
+      if (event.key === 'Tab' && modalRef.current) {
+        const items = Array.from(modalRef.current.querySelectorAll<HTMLButtonElement>('button:not([disabled])'));
+        const first = items[0], last = items[items.length - 1];
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    void startCamera('environment');
+    return () => {
+      alive.current = false;
+      invalidate();
+      document.body.style.overflow = oldOverflow;
+      document.removeEventListener('keydown', onKeyDown);
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
+    };
+  }, [dismiss, invalidate, startCamera]);
+
+  const updateDimensions = () => {
+    const video = videoRef.current;
+    if (!video || !streamRef.current || video.srcObject !== streamRef.current) return;
+    if (video.videoWidth > 0 && video.videoHeight > 0) {
+      setResolution({ width: video.videoWidth, height: video.videoHeight });
+      setFrameReady(video.readyState >= 2);
     }
   };
 
-  // Retake photo
-  const handleRetake = () => {
-    setCapturedImage(null);
-    setCapturedResolution(null);
-    if (!streamRef.current || !streamRef.current.active) {
-      startCamera(facingMode);
+  const toggleTorch = async () => {
+    if (torchPending || !torchAvailable || phase !== 'live') return;
+    const ticket = generation.current;
+    const stream = streamRef.current;
+    const track = stream?.getVideoTracks()[0];
+    if (!track) return;
+    setTorchPending(true);
+    setNotice('');
+    try {
+      await track.applyConstraints({ advanced: [{ torch: !torchOn } as TorchConstraint] });
+      if (generation.current === ticket && streamRef.current === stream) setTorchOn(!torchOn);
+    } catch {
+      if (generation.current === ticket) setNotice('Không thể bật hoặc tắt đèn trợ sáng.');
+    } finally {
+      if (generation.current === ticket) setTorchPending(false);
     }
   };
 
-  // Confirm and use captured photo
-  const handleConfirmPhoto = () => {
-    if (!capturedImage) return;
-    const timestamp = new Date().toISOString().replace(/[-:T.]/g, '').slice(0, 14);
-    const fileName = 'Chup_Camera_AgriVision_' + timestamp + '.jpg';
-    stopCamera();
-    onCapture(capturedImage, fileName);
-    onClose();
+  const capture = () => {
+    const video = videoRef.current;
+    if (phase !== 'live' || !frameReady || !streamRef.current || !video ||
+        video.readyState < 2 || video.videoWidth < 1 || video.videoHeight < 1) return;
+    try {
+      // The review image uses the same intrinsic frame and mirroring as preview.
+      const result = drawPhoto(video, video.videoWidth, video.videoHeight, mirror, 4096);
+      invalidate();
+      setTorchAvailable(false);
+      setTorchOn(false);
+      setPhoto(result);
+      setPhase('review');
+      setNotice('');
+    } catch {
+      setNotice('Chưa thể chụp ảnh. Vui lòng thử lại.');
+    }
   };
 
-  // Close modal and stop hardware
-  const handleClose = () => {
-    stopCamera();
-    onClose();
+  const onFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    invalidate();
+    const ticket = generation.current;
+    setPhase('processing');
+    setError('');
+    setNotice('');
+    setTorchAvailable(false);
+    setTorchOn(false);
+    try {
+      const result = await readPhoto(file);
+      if (!alive.current || generation.current !== ticket) return;
+      setPhoto(result);
+      setPhase('review');
+    } catch {
+      if (!alive.current || generation.current !== ticket) return;
+      setError('Không thể đọc ảnh đã chọn. Hãy thử một ảnh khác.');
+      setPhase('unavailable');
+    }
   };
 
-  if (!isOpen || !mounted) return null;
+  const gallery = () => {
+    if (onSwitchToUpload) {
+      dismiss();
+      onSwitchToUpload();
+    } else {
+      galleryRef.current?.click();
+    }
+  };
 
-  return createPortal(
-    <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/90 backdrop-blur-md p-2 sm:p-4 select-none">
-      {/* Hidden Native Camera Input with capture="environment" */}
-      <input
-        ref={nativeCameraInputRef}
-        type="file"
-        accept="image/*"
-        capture="environment"
-        onChange={handleNativeCameraFileChange}
-        className="hidden"
-      />
+  const confirm = () => {
+    if (!photo || phase !== 'review') return;
+    invalidate();
+    onCapture(photo.image, 'AgriVision_' + Date.now() + '.jpg');
+    closeCallback.current();
+  };
 
-      <div
-        ref={modalRef}
-        className="relative w-full max-w-2xl h-[94vh] sm:h-[88vh] max-h-[840px] bg-[#121212] text-white rounded-3xl border border-white/15 shadow-2xl flex flex-col overflow-hidden"
-      >
-        {/* Shutter White Flash Overlay */}
-        <div
-          ref={flashRef}
-          className="pointer-events-none absolute inset-0 bg-white opacity-0 z-50 transition-opacity"
-        />
+  const live = phase === 'live';
+  const review = phase === 'review' && photo !== null;
+  const preview = phase === 'opening' || live;
+  const dimensions = review ? photo : resolution;
+  const subtitle = dimensions && (review || live)
+    ? dimensions.width.toLocaleString('vi-VN') + ' × ' + dimensions.height.toLocaleString('vi-VN') + ' px'
+    : phase === 'processing' ? 'Đang đọc ảnh...' : phase === 'opening' ? 'Đang mở máy ảnh...' : 'Chưa có hình ảnh';
 
-        {/* Top Header Bar */}
-        <div className="flex items-center justify-between px-4 py-3 bg-[#1a1a1a]/90 border-b border-white/10 z-10 shrink-0">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center border border-emerald-500/30">
-              <Camera className="w-4 h-4" />
-            </div>
-            <div>
-              <h3 className="text-sm font-semibold text-white tracking-wide flex items-center gap-1.5">
-                <span>Chụp ảnh chẩn đoán vi thể</span>
-                <span className="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/40">
-                  HD Camera
-                </span>
-              </h3>
-              <p className="text-[11px] text-[#8e8e8e]">
-                {capturedImage
-                  ? ('Xem trước ảnh chụp • ' + (capturedResolution?.width || 0) + '×' + (capturedResolution?.height || 0) + 'px')
-                  : resolution
-                  ? ('Độ phân giải cảm biến: ' + resolution.width + '×' + resolution.height + 'px')
-                  : error
-                  ? 'Gợi ý quyền máy ảnh'
-                  : 'Đang kết nối ống kính vi thể...'}
-              </p>
-            </div>
+  return (
+    <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/85 text-white sm:p-4">
+      <div ref={modalRef} role="dialog" aria-modal="true" aria-labelledby="camera-modal-heading"
+        data-testid="camera-dialog"
+        className="relative flex h-full w-full min-h-0 flex-col overflow-hidden bg-[#111] shadow-2xl sm:h-[min(88dvh,860px)] sm:max-w-[720px] sm:rounded-[28px] sm:border sm:border-white/10">
+        <input ref={nativeRef} type="file" accept="image/*" capture="environment" onChange={onFile} hidden />
+        <input ref={galleryRef} type="file" accept="image/*" onChange={onFile} hidden />
+
+        <header className="z-10 flex shrink-0 items-center justify-between gap-2 border-b border-white/8 bg-[#141414] px-4 pb-2 pt-[max(8px,env(safe-area-inset-top))]">
+          <div className="min-w-0">
+            <h2 id="camera-modal-heading" className="truncate text-base font-semibold tracking-tight">{review ? 'Xem lại ảnh' : 'Máy ảnh'}</h2>
+            <p className="truncate text-xs text-neutral-400" aria-live="polite" data-testid="camera-resolution">{subtitle}</p>
           </div>
-
-          <div className="flex items-center gap-2">
-            {/* Flash Torch Toggle (if supported) */}
-            {torchAvailable && !capturedImage && !error && (
-              <button
-                type="button"
-                onClick={handleToggleTorch}
-                title={torchOn ? 'Tắt đèn trợ sáng' : 'Bật đèn trợ sáng'}
-                className={
-                  'p-2 rounded-full transition-colors cursor-pointer ' +
-                  (torchOn
-                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                    : 'bg-white/5 hover:bg-white/10 text-white/70 hover:text-white')
-                }
-              >
-                {torchOn ? <Zap className="w-4 h-4" /> : <ZapOff className="w-4 h-4" />}
+          <div className="flex shrink-0 items-center gap-1">
+            {live && torchAvailable && (
+              <button type="button" onClick={toggleTorch} disabled={torchPending} aria-label={torchOn ? 'Tắt đèn trợ sáng' : 'Bật đèn trợ sáng'} aria-pressed={torchOn}
+                className={iconButton + (torchOn ? ' bg-white text-black enabled:hover:bg-neutral-200' : '')}>
+                {torchOn ? <Zap className="size-5" strokeWidth={1.8} /> : <ZapOff className="size-5" strokeWidth={1.8} />}
               </button>
             )}
-
-            {/* Close Button */}
-            <button
-              type="button"
-              onClick={handleClose}
-              title="Đóng camera"
-              className="p-2 rounded-full bg-white/5 hover:bg-white/10 text-white/70 hover:text-white transition-colors cursor-pointer"
-            >
-              <X className="w-5 h-5" />
+            <button ref={closeRef} type="button" aria-label="Đóng camera" onClick={dismiss} className={iconButton}>
+              <X className="size-6" strokeWidth={1.7} />
             </button>
           </div>
-        </div>
+        </header>
 
-        {/* Main Viewfinder / Permission Error View */}
-        <div className="relative flex-1 bg-black flex items-center justify-center overflow-y-auto no-scrollbar">
-          {error ? (
-            <div className="px-4 py-6 w-full max-w-lg text-center flex flex-col items-center">
-              {/* Alert Badge */}
-              <div className="w-14 h-14 rounded-full bg-rose-500/10 text-rose-400 flex items-center justify-center mb-3 border border-rose-500/20 shadow-lg shadow-rose-500/5">
-                <ShieldAlert className="w-7 h-7" />
-              </div>
+        <div className="relative min-h-0 flex-1 overflow-hidden bg-[#080808]" data-testid="camera-viewfinder">
+          {/* The video element stays mounted for asynchronous stream acquisition. */}
+          <video ref={videoRef} autoPlay playsInline muted onLoadedMetadata={updateDimensions} onLoadedData={updateDimensions}
+            onPlaying={updateDimensions} onResize={updateDimensions}
+            aria-label="Hình ảnh trực tiếp từ máy ảnh"
+            className={'absolute inset-0 size-full object-contain ' + (preview ? '' : 'invisible ') + (mirror ? '-scale-x-100' : '')} />
 
-              <h4 className="text-base font-semibold text-white mb-1.5">
-                Quyền truy cập máy ảnh chưa được cấp
-              </h4>
-              <p className="text-xs text-rose-300/90 font-medium mb-4 max-w-md">
-                {error}
-              </p>
-
-              {/* ACTION 1: NATIVE CAMERA APP (Zero-Permission Fallback) */}
-              <div className="w-full bg-emerald-950/30 border border-emerald-500/30 rounded-2xl p-3.5 mb-4 text-left shadow-lg">
-                <div className="flex items-start gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-emerald-500 text-black flex items-center justify-center shrink-0 mt-0.5">
-                    <Camera className="w-5 h-5" />
-                  </div>
-                  <div className="flex-1">
-                    <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                      <span>Mở máy ảnh chụp ngay</span>
-                      <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                        Khuyên dùng
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-white/70 mt-0.5 leading-relaxed">
-                      Sử dụng trực tiếp ứng dụng Máy ảnh gốc của điện thoại, không cần cài đặt hay cấp quyền trình duyệt.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={handleOpenNativeCamera}
-                      className="mt-2.5 w-full py-2 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-bold flex items-center justify-center gap-2 transition-transform active:scale-[0.98] cursor-pointer shadow-md"
-                    >
-                      <Camera className="w-4 h-4" />
-                      <span>Chụp ảnh bằng máy ảnh thiết bị</span>
-                    </button>
-                  </div>
+          {live && frameReady && (
+            <>
+              <div className="pointer-events-none absolute inset-0 grid place-items-center" aria-hidden="true">
+                <div className="relative aspect-square" style={{ width: 'min(66%, 16rem, 43dvh)' }}>
+                  <i className="absolute left-0 top-0 size-7 rounded-tl-lg border-l-2 border-t-2 border-white/75" />
+                  <i className="absolute right-0 top-0 size-7 rounded-tr-lg border-r-2 border-t-2 border-white/75" />
+                  <i className="absolute bottom-0 left-0 size-7 rounded-bl-lg border-b-2 border-l-2 border-white/75" />
+                  <i className="absolute bottom-0 right-0 size-7 rounded-br-lg border-b-2 border-r-2 border-white/75" />
                 </div>
               </div>
-
-              {/* ACTION 2: HOW TO ENABLE IN BROWSER */}
-              <div className="w-full bg-white/5 border border-white/10 rounded-2xl p-3.5 mb-4 text-left">
-                <button
-                  type="button"
-                  onClick={() => setShowGuide(!showGuide)}
-                  className="w-full flex items-center justify-between text-xs font-semibold text-white/90 cursor-pointer"
-                >
-                  <span className="flex items-center gap-2">
-                    <Settings className="w-4 h-4 text-emerald-400" />
-                    <span>Hướng dẫn bật quyền trên trình duyệt (3 giây)</span>
-                  </span>
-                  {showGuide ? <ChevronUp className="w-4 h-4 text-white/50" /> : <ChevronDown className="w-4 h-4 text-white/50" />}
-                </button>
-
-                {showGuide && (
-                  <div className="mt-3 space-y-2.5 pt-2.5 border-t border-white/10 text-[11px] text-white/80">
-                    <div className="flex items-start gap-2.5">
-                      <span className="w-5 h-5 rounded-full bg-white/10 text-emerald-400 font-bold flex items-center justify-center shrink-0 text-[10px]">
-                        1
-                      </span>
-                      <p className="leading-snug">
-                        Nhìn lên góc trên thanh địa chỉ, bấm vào biểu tượng <strong>Cài đặt / Ổ khóa 🔒</strong> (cạnh chữ <em>argivision.io.vn</em>).
-                      </p>
-                    </div>
-
-                    <div className="flex items-start gap-2.5">
-                      <span className="w-5 h-5 rounded-full bg-white/10 text-emerald-400 font-bold flex items-center justify-center shrink-0 text-[10px]">
-                        2
-                      </span>
-                      <p className="leading-snug">
-                        Chọn mục <strong>&quot;Quyền&quot; (Permissions)</strong> → Tìm dòng <strong>&quot;Máy ảnh&quot; (Camera)</strong>.
-                      </p>
-                    </div>
-
-                    <div className="flex items-start gap-2.5">
-                      <span className="w-5 h-5 rounded-full bg-white/10 text-emerald-400 font-bold flex items-center justify-center shrink-0 text-[10px]">
-                        3
-                      </span>
-                      <p className="leading-snug">
-                        Gạt công tắc sang <strong>&quot;Cho phép&quot; (Allow)</strong>, sau đó quay lại đây bấm nút &quot;Thử xin quyền lại&quot;.
-                      </p>
-                    </div>
-                  </div>
-                )}
+              <div className="pointer-events-none absolute inset-x-3 bottom-4 flex justify-center">
+                <span className="rounded-full bg-black/55 px-3 py-1.5 text-center text-xs text-white/90">{notice || 'Giữ máy ổn định, lấy rõ phần lá'}</span>
               </div>
+            </>
+          )}
 
-              {/* ACTION 3: TRY REQUESTING PERMISSION AGAIN */}
-              <div className="flex items-center justify-center gap-2.5 w-full flex-wrap">
-                <button
-                  type="button"
-                  onClick={handleRequestPermission}
-                  disabled={isInitializing}
-                  className="py-2.5 px-4 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center gap-1.5 transition-all active:scale-[0.98] cursor-pointer"
-                >
-                  <RotateCcw className={'w-3.5 h-3.5 ' + (isInitializing ? 'animate-spin' : '')} />
-                  <span>Thử xin quyền lại</span>
-                </button>
-
-                {onSwitchToUpload && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleClose();
-                      onSwitchToUpload();
-                    }}
-                    className="py-2.5 px-4 rounded-xl bg-white/10 hover:bg-white/20 text-white/90 text-xs font-semibold flex items-center gap-1.5 transition-all active:scale-[0.98] cursor-pointer"
-                  >
-                    <ImageIcon className="w-3.5 h-3.5 text-blue-400" />
-                    <span>Chọn từ thư viện</span>
-                  </button>
-                )}
+          {(phase === 'opening' || phase === 'processing' || (live && !frameReady)) && (
+            <div className="absolute inset-0 grid place-items-center bg-black/70 text-center">
+              <div role="status" className="flex flex-col items-center gap-3 px-6 text-sm text-neutral-300">
+                <span className="size-8 animate-spin rounded-full border-2 border-white/20 border-t-white motion-reduce:animate-none" aria-hidden="true" />
+                {phase === 'processing' ? 'Đang xử lý ảnh...' : 'Đang chờ máy ảnh...'}
               </div>
             </div>
-          ) : capturedImage ? (
-            // Review Captured Photo
-            <div className="relative w-full h-full flex items-center justify-center bg-black">
-              <img
-                src={capturedImage}
-                alt="Ảnh chụp từ camera"
-                className="w-full h-full object-contain"
-              />
-              <div className="absolute top-4 left-4 px-3 py-1.5 rounded-full bg-black/60 backdrop-blur-md border border-white/20 text-[11px] font-medium text-emerald-400 flex items-center gap-1.5 shadow-lg">
-                <Check className="w-3.5 h-3.5" />
-                <span>Ảnh nét cao sẵn sàng chẩn đoán</span>
-              </div>
-            </div>
-          ) : (
-            // Live Video Stream Viewfinder
-            <div className="relative w-full h-full flex items-center justify-center">
-              <video
-                ref={videoRef}
-                autoPlay
-                playsInline
-                muted
-                onLoadedMetadata={handleLoadedMetadata}
-                className={'w-full h-full object-cover ' + (facingMode === 'user' ? 'scale-x-[-1]' : '')}
-              />
+          )}
 
-              {/* Viewfinder Reticle & HUD Overlays */}
-              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-between p-6 z-20">
-                {/* Top Hint */}
-                <div className="px-3.5 py-1.5 rounded-full bg-black/60 backdrop-blur-md border border-white/15 text-xs text-emerald-300 font-medium flex items-center gap-2 shadow-lg">
-                  <Scan className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />
-                  <span>Căn vết bệnh hoặc phiến lá vào khung ngắm</span>
+          {review && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={photo.image} alt="Ảnh xem trước" className="absolute inset-0 size-full object-contain" />
+          )}
+
+          {phase === 'unavailable' && (
+            <div className="absolute inset-0 overflow-y-auto">
+              <div className="mx-auto flex min-h-full max-w-sm flex-col items-center justify-center gap-3 p-5 text-center">
+                <div className="grid size-12 place-items-center rounded-2xl border border-white/15 bg-white/5 text-neutral-300">
+                  <Camera className="size-6" strokeWidth={1.5} />
                 </div>
-
-                {/* Center Laser Target Box */}
-                <div className="relative w-64 h-64 sm:w-72 sm:h-72 border-2 border-emerald-500/40 rounded-3xl flex items-center justify-center">
-                  {/* Corner Brackets */}
-                  <div className="absolute -top-1 -left-1 w-6 h-6 border-t-4 border-l-4 border-emerald-400 rounded-tl-xl" />
-                  <div className="absolute -top-1 -right-1 w-6 h-6 border-t-4 border-r-4 border-emerald-400 rounded-tr-xl" />
-                  <div className="absolute -bottom-1 -left-1 w-6 h-6 border-b-4 border-l-4 border-emerald-400 rounded-bl-xl" />
-                  <div className="absolute -bottom-1 -right-1 w-6 h-6 border-b-4 border-r-4 border-emerald-400 rounded-br-xl" />
-
-                  {/* Center Crosshair Dot */}
-                  <div className="w-3 h-3 rounded-full bg-emerald-400/80 animate-ping" />
-                  <div className="w-2 h-2 rounded-full bg-emerald-400 absolute" />
-
-                  {/* Subtle Grid Lines */}
-                  <div className="absolute inset-0 grid grid-cols-3 grid-rows-3 opacity-20 pointer-events-none">
-                    <div className="border-r border-b border-emerald-300" />
-                    <div className="border-r border-b border-emerald-300" />
-                    <div className="border-b border-emerald-300" />
-                    <div className="border-r border-b border-emerald-300" />
-                    <div className="border-r border-b border-emerald-300" />
-                    <div className="border-b border-emerald-300" />
-                    <div className="border-r border-emerald-300" />
-                    <div className="border-r border-emerald-300" />
-                    <div />
-                  </div>
-                </div>
-
-                {/* Bottom Technical Pill */}
-                <div className="text-[11px] text-white/70 bg-black/60 backdrop-blur-md px-3 py-1 rounded-full border border-white/10">
-                  {isInitializing
-                    ? 'Đang tối ưu độ sắc nét vi thể...'
-                    : 'Tự động lấy nét vi mô • Chuẩn đoán tổn thương mô lá'}
-                </div>
+                <h3 className="text-lg font-semibold">Không mở được máy ảnh</h3>
+                <p role="alert" className="text-sm leading-relaxed text-neutral-400">{error}</p>
+                <button type="button" onClick={() => void startCamera(facing)} className={actionButton + ' mt-1 w-full border border-white/20 bg-white/5 hover:bg-white/10'}>
+                  <RotateCcw className="size-4" aria-hidden="true" /> Thử lại
+                </button>
+                <button type="button" onClick={() => nativeRef.current?.click()} className={actionButton + ' w-full bg-white text-black hover:bg-neutral-200'}>
+                  <Camera className="size-4" aria-hidden="true" /> Mở máy ảnh thiết bị
+                </button>
+                <button type="button" onClick={gallery} className={actionButton + ' w-full text-neutral-300 hover:bg-white/5'}>
+                  <ImageIcon className="size-4" aria-hidden="true" /> Chọn ảnh từ thư viện
+                </button>
               </div>
             </div>
           )}
         </div>
 
-        {/* Bottom Control Actions Bar */}
-        <div className="px-6 py-4 bg-[#1a1a1a]/95 border-t border-white/10 z-10 shrink-0">
-          {capturedImage ? (
-            // Actions for Captured Photo Review
-            <div className="flex items-center justify-between gap-4 max-w-md mx-auto">
-              <button
-                type="button"
-                onClick={handleRetake}
-                className="flex-1 py-3 px-4 rounded-2xl bg-white/10 hover:bg-white/15 text-white font-medium text-sm flex items-center justify-center gap-2 transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
-              >
-                <RotateCcw className="w-4 h-4" />
-                <span>Chụp lại</span>
+        <footer className="z-10 shrink-0 border-t border-white/8 bg-[#141414] px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+          {review ? (
+            <div className="mx-auto grid max-w-md grid-cols-2 gap-3">
+              <button type="button" onClick={() => void startCamera(facing)} className={actionButton + ' border border-white/20 bg-white/5 hover:bg-white/10'}>
+                <RotateCcw className="size-4" aria-hidden="true" /> Chụp lại
               </button>
-              <button
-                type="button"
-                onClick={handleConfirmPhoto}
-                className="flex-1 py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/30 transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
-              >
-                <Check className="w-4 h-4 stroke-[2.5]" />
-                <span>Sử dụng ảnh này</span>
+              <button type="button" onClick={confirm} className={actionButton + ' bg-white text-black hover:bg-neutral-200'}>
+                <Check className="size-4" aria-hidden="true" /> Dùng ảnh
               </button>
             </div>
-          ) : error ? (
-            // Actions when in error/permission state
-            <div className="flex items-center justify-center max-w-md mx-auto">
-              <button
-                type="button"
-                onClick={handleOpenNativeCamera}
-                className="w-full py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/30 transition-all active:scale-[0.98] cursor-pointer"
-              >
-                <Camera className="w-4 h-4 stroke-[2.5]" />
-                <span>Chụp ngay bằng máy ảnh thiết bị (Native Camera)</span>
-              </button>
-            </div>
+          ) : phase === 'unavailable' ? (
+            <p className="mx-auto py-1 text-center text-xs text-neutral-400">Bạn vẫn có thể gửi ảnh có sẵn.</p>
           ) : (
-            // Actions for Live Stream Capture
-            <div className="flex items-center justify-between max-w-md mx-auto">
-              {/* Left: Switch to File Picker */}
-              <div className="w-16 flex justify-start">
-                {onSwitchToUpload && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleClose();
-                      onSwitchToUpload();
-                    }}
-                    title="Chọn từ thư viện"
-                    className="p-3 rounded-2xl bg-white/5 hover:bg-white/10 text-white/80 hover:text-white transition-all hover:scale-105 active:scale-95 cursor-pointer flex flex-col items-center gap-1"
-                  >
-                    <ImageIcon className="w-5 h-5" />
-                    <span className="text-[9px] font-medium text-white/60">Thư viện</span>
-                  </button>
-                )}
-              </div>
-
-              {/* Center: Large Shutter Button */}
-              <div className="flex flex-col items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleCapture}
-                  disabled={isInitializing || !!error}
-                  title="Chụp ảnh ngay"
-                  className="relative w-18 h-18 sm:w-20 sm:h-20 rounded-full border-4 border-white/80 p-1 flex items-center justify-center transition-all hover:scale-105 active:scale-95 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed group shadow-2xl"
-                >
-                  <div className="w-full h-full rounded-full bg-white group-hover:bg-emerald-400 group-active:scale-90 transition-all shadow-inner" />
-                </button>
-                <span className="text-[11px] font-semibold text-white/80 tracking-wide uppercase">
-                  Chụp ảnh HD
-                </span>
-              </div>
-
-              {/* Right: Switch Camera (Rear / Front) */}
-              <div className="w-16 flex justify-end">
-                <button
-                  type="button"
-                  onClick={handleSwitchCamera}
-                  disabled={isInitializing || !!error}
-                  title="Lật camera trước / sau"
-                  className="p-3 rounded-2xl bg-white/5 hover:bg-white/10 text-white/80 hover:text-white transition-all hover:scale-105 active:scale-95 cursor-pointer flex flex-col items-center gap-1 disabled:opacity-40"
-                >
-                  <RefreshCw className="w-5 h-5" />
-                  <span className="text-[9px] font-medium text-white/60">Đảo cam</span>
-                </button>
-              </div>
+            <div className="mx-auto grid max-w-xs grid-cols-[1fr_auto_1fr] items-center gap-3">
+              <button type="button" onClick={gallery} disabled={phase === 'processing'} className="flex min-h-[60px] min-w-11 flex-col items-center justify-center gap-1.5 rounded-xl px-2 text-neutral-300 hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-white disabled:opacity-35" aria-label="Chọn ảnh từ thư viện">
+                <ImageIcon className="size-6" strokeWidth={1.6} />
+                <span className="text-[11px]">Thư viện</span>
+              </button>
+              <button type="button" onClick={capture} disabled={!live || !frameReady} aria-label="Chụp ảnh"
+                className="group grid size-[76px] shrink-0 place-items-center rounded-full border-2 border-white p-1.5 transition-opacity focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white enabled:active:scale-95 disabled:opacity-35">
+                <span className="size-full rounded-full bg-white transition-colors group-hover:bg-neutral-200" />
+              </button>
+              <button type="button" onClick={() => void startCamera(facing === 'environment' ? 'user' : 'environment', true)} disabled={!live}
+                aria-label="Đổi camera trước hoặc sau" className="flex min-h-[60px] min-w-11 flex-col items-center justify-center gap-1.5 rounded-xl px-2 text-neutral-300 hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-white disabled:opacity-35">
+                <RefreshCw className="size-6" strokeWidth={1.6} />
+                <span className="text-[11px]">Đổi camera</span>
+              </button>
             </div>
           )}
-        </div>
+        </footer>
       </div>
-    </div>,
-    document.body
+    </div>
   );
 }

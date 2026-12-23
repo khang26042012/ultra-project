@@ -83,6 +83,7 @@ export default function FloatingInputIsland() {
 
   const attachMenuId = useId();
   const effortPanelId = useId();
+  const safetyNoticeId = useId();
   const { family, variant } = getChatModelSelection(selectedModel);
   const effortLabel = family.variants.length > 1 ? REASONING_LABELS[variant.effort] : null;
   const hasDraft = input.length > 0;
@@ -132,7 +133,11 @@ export default function FloatingInputIsland() {
   useEffect(() => {
     if (!isAttachMenuOpen && !isEffortPanelOpen) return;
     const onPointer = (event: PointerEvent) => {
-      if (isModelPickerOpen || !(event.target instanceof Node) || islandRef.current?.contains(event.target)) return;
+      const island = islandRef.current;
+      // The event path keeps the original island even if a slider pick
+      // synchronously replaces a decorative node before this listener runs.
+      if (isModelPickerOpen || !island || event.composedPath().includes(island) ||
+        (event.target instanceof Node && island.contains(event.target))) return;
       setIsAttachMenuOpen(false);
       setIsEffortPanelOpen(false);
     };
@@ -245,7 +250,7 @@ export default function FloatingInputIsland() {
   };
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4">
+    <div data-testid="composer-dock" className="mx-auto w-full max-w-3xl px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] group-data-[keyboard-open=true]/chat:pb-1.5 sm:px-4">
       <div
         ref={islandRef}
         onFocusCapture={handleFocus}
@@ -284,6 +289,8 @@ export default function FloatingInputIsland() {
             ref={textareaRef}
             value={input}
             aria-label="Nhập tin nhắn"
+            aria-describedby={safetyNoticeId}
+            data-composer-text-entry
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={selectedImage ? 'Mô tả thêm triệu chứng…' : 'Nhập tin nhắn…'}
@@ -327,13 +334,13 @@ export default function FloatingInputIsland() {
                   </div>
                   <div className="flex-1">
                     <div className="text-xs font-semibold text-[#0d0d0d] dark:text-[#ececec] flex items-center justify-between">
-                      <span>Ống kính vi thể HD</span>
+                      <span>Camera nâng cao</span>
                       <span className={attachOptionBadge}>
-                        Khung ngắm AI
+                        Xem trực tiếp
                       </span>
                     </div>
                     <div className="text-[10px] text-[#5d5d5d] dark:text-[#8e8e8e]">
-                      Xem trước trực tiếp, có đèn flash & căn nét
+                      Canh khung, chụp và xem lại ảnh
                     </div>
                   </div>
                 </button>
@@ -432,7 +439,7 @@ export default function FloatingInputIsland() {
                 type="button"
                 onClick={() => setIsCameraOpen(true)}
                 disabled={isCompressing}
-                title="Chụp ảnh vi thể trực tiếp (Camera HD)"
+                title="Mở camera nâng cao"
                 className={roundControl}
               >
                 <Camera aria-hidden="true" className="size-[18px]" strokeWidth={1.6} />
@@ -467,7 +474,7 @@ export default function FloatingInputIsland() {
       />
 
 
-      <p className="mt-2 text-center text-[11px] text-[#8e8e8e] select-none">
+      <p id={safetyNoticeId} data-testid="composer-safety-notice" className="mt-2 text-center text-[11px] text-neutral-500 select-none group-data-[keyboard-open=true]/chat:sr-only dark:text-neutral-400">
         AgriVision hỗ trợ chẩn đoán tham khảo chuẩn VietGAP. Hãy gửi mẫu đến cán bộ BVTV địa phương khi cần khẳng định.
       </p>
     </div>
