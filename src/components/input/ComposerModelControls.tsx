@@ -107,7 +107,7 @@ export function ComposerEffortPanel({ id, value, onChange, onOpenModels, preserv
               event.preventDefault();
               selectIndex(next);
             }}
-            className="relative flex h-11 touch-none cursor-pointer items-center rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-neutral-400"
+            className="group relative flex h-11 touch-none cursor-pointer items-center rounded-lg outline-none"
           >
             <div aria-hidden="true" className="relative w-full">
               <span className="absolute left-[7%] right-[7%] top-1/2 h-1 -translate-y-1/2 rounded-full bg-neutral-200 dark:bg-neutral-700" />
@@ -119,7 +119,7 @@ export function ComposerEffortPanel({ id, value, onChange, onOpenModels, preserv
                 <span
                   key={variants[n].id}
                   className={n === index
-                    ? 'absolute top-1/2 z-10 size-[17px] -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-neutral-950 shadow-[0_0_0_1px_#a3a3a3] dark:border-neutral-900 dark:bg-white dark:shadow-[0_0_0_1px_#737373]'
+                    ? 'absolute top-1/2 z-10 size-[17px] -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-neutral-950 shadow-[0_0_0_1px_#a3a3a3] dark:border-neutral-900 dark:bg-white dark:shadow-[0_0_0_1px_#737373] group-focus-visible:outline-2 group-focus-visible:outline-offset-[3px] group-focus-visible:outline-neutral-500 dark:group-focus-visible:outline-neutral-400'
                     : `absolute top-1/2 size-[7px] -translate-x-1/2 -translate-y-1/2 rounded-full ${n < index ? 'bg-neutral-900 dark:bg-neutral-100' : 'bg-neutral-400 dark:bg-neutral-500'}`}
                   style={{ left: `${stop}%` }}
                 />
