@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useId } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { Message } from '@/types/chat';
@@ -37,6 +37,7 @@ export default function ChatMessage({ message }: ChatMessageProps) {
   const [copiedCard, setCopiedCard] = useState(false);
   const [liked, setLiked] = useState<boolean | null>(null);
   const [showThought, setShowThought] = useState(false);
+  const thoughtPanelId = useId();
   const [showSources, setShowSources] = useState(false);
   const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null);
   const [lightboxZoom, setLightboxZoom] = useState(1);
@@ -649,8 +650,13 @@ export default function ChatMessage({ message }: ChatMessageProps) {
     );
   }
 
-  const isCurrentlyThinking = message.isThinking && message.isStreaming;
-  const hasSettledThought = !isCurrentlyThinking && !!message.thought;
+  const isCurrentlyThinking = Boolean(message.isThinking && message.isStreaming);
+  const hasThought = Boolean(message.thought?.trim());
+  const reasoningLabel = isCurrentlyThinking
+    ? 'Đang suy luận…'
+    : message.thinkingSeconds
+      ? `Đã suy luận trong ${message.thinkingSeconds}s`
+      : 'Đã suy luận';
 
   // Assistant Bubble
   return (
@@ -761,42 +767,34 @@ export default function ChatMessage({ message }: ChatMessageProps) {
         </div>
       )}
 
-      {/* 3. Thinking UI: Khi đang thinking thì để ra ngoài, xong thì thu gọn lại */}
-      {isCurrentlyThinking && (
-        <div className="my-2.5 p-3 rounded-2xl bg-black/[0.03] dark:bg-white/[0.04] border border-black/5 dark:border-white/5 space-y-1.5 select-none animate-in fade-in duration-150">
-          <div className="inline-flex items-center gap-2 text-xs font-medium text-emerald-600 dark:text-emerald-400">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
-            <span>Đang suy nghĩ...</span>
-          </div>
-          {message.thought && (
-            <div className="border-l-2 border-emerald-500/40 pl-3 max-h-64 overflow-y-auto text-[13px] text-[#5d5d5d] dark:text-[#a3a3a3] font-sans leading-relaxed whitespace-pre-wrap">
-              {message.thought}
-              <span className="inline-block w-1.5 h-3.5 ml-1 bg-emerald-500/70 animate-pulse align-middle" />
-            </div>
-          )}
-        </div>
-      )}
-
-      {hasSettledThought && (
-        <div className="mb-2.5 select-none">
+      {/* 3. Keep the same disclosure and manual state before and after reasoning. */}
+      {(isCurrentlyThinking || hasThought) && (
+        <div className="mb-2.5">
           <button
             type="button"
-            onClick={() => setShowThought(!showThought)}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#737373] hover:text-[#0d0d0d] dark:text-[#a3a3a3] dark:hover:text-white transition-colors cursor-pointer py-1 px-2.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/5"
+            aria-expanded={showThought}
+            aria-controls={thoughtPanelId}
+            onClick={() => setShowThought((open) => !open)}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2.5 text-left text-xs font-medium text-[#626262] transition-colors hover:bg-black/5 hover:text-[#0d0d0d] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-600 dark:text-[#b4b4b4] dark:hover:bg-white/5 dark:hover:text-white dark:focus-visible:outline-neutral-300"
           >
-            <span>
-              {message.thinkingSeconds
-                ? `Đã suy luận trong ${message.thinkingSeconds}s`
-                : 'Đã suy luận trong 1s'}{' '}
-              {showThought ? '▴' : '▾'}
-            </span>
+            <span>{reasoningLabel}</span>
+            <ChevronDown
+              aria-hidden="true"
+              className={`size-3.5 shrink-0 transition-transform motion-reduce:transition-none ${showThought ? 'rotate-180' : ''}`}
+              strokeWidth={1.6}
+            />
           </button>
 
-          {showThought && (
-            <div className="border-l-2 border-[#e5e5e5] dark:border-[#383838] pl-3.5 my-2 max-h-72 overflow-y-auto text-[13px] text-[#5d5d5d] dark:text-[#a3a3a3] font-sans leading-relaxed whitespace-pre-wrap">
-              {message.thought}
-            </div>
-          )}
+          <div
+            id={thoughtPanelId}
+            role="region"
+            aria-label="Nội dung suy luận"
+            tabIndex={showThought && hasThought ? 0 : undefined}
+            hidden={!showThought}
+            className="my-1 max-h-72 overflow-y-auto overscroll-contain border-l-2 border-[#e5e5e5] py-1 pl-3.5 text-[13px] leading-relaxed wrap-anywhere whitespace-pre-wrap text-[#5d5d5d] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-600 dark:border-[#383838] dark:text-[#a3a3a3] dark:focus-visible:outline-neutral-300"
+          >
+            {showThought && (hasThought ? message.thought : 'Đang chờ nội dung suy luận…')}
+          </div>
         </div>
       )}
 
