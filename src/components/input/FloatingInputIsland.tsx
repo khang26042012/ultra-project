@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useId } from 'react';
 import { useChat } from '@/context/ChatContext';
 import { Plus, ArrowUp, X, Image as ImageIcon, Camera, Scan, Smartphone } from 'lucide-react';
 import gsap from 'gsap';
@@ -55,7 +55,6 @@ export default function FloatingInputIsland() {
   const { sendMessage, isStreaming } = useChat();
   const [input, setInput] = useState('');
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
-  const [imageName, setImageName] = useState<string>('');
   const [isCompressing, setIsCompressing] = useState<boolean>(false);
   const [isCameraOpen, setIsCameraOpen] = useState<boolean>(false);
   const [isAttachMenuOpen, setIsAttachMenuOpen] = useState<boolean>(false);
@@ -68,6 +67,8 @@ export default function FloatingInputIsland() {
   const plusBtnRef = useRef<HTMLButtonElement>(null);
   const attachMenuRef = useRef<HTMLDivElement>(null);
   const prevCanSendRef = useRef(false);
+  const attachmentRevisionRef = useRef(0);
+  const attachMenuId = useId();
 
   const canSend = (input.trim().length > 0 || selectedImage !== null) && !isStreaming && !isCompressing;
 
@@ -155,7 +156,6 @@ export default function FloatingInputIsland() {
     sendMessage(input, selectedImage || undefined);
     setInput('');
     setSelectedImage(null);
-    setImageName('');
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
@@ -168,7 +168,7 @@ export default function FloatingInputIsland() {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       handleSubmit();
     }
@@ -183,40 +183,37 @@ export default function FloatingInputIsland() {
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (files && files.length > 0) {
-      const file = files[0];
-      e.target.value = ''; // Reset input value so user can select/retake the same photo
-      setImageName(file.name);
-      setIsCompressing(true);
-      try {
-        const compressedBase64 = await compressImage(file);
-        setSelectedImage(compressedBase64);
-      } catch (err) {
-        console.error('Lỗi nén ảnh:', err);
-      } finally {
-        setIsCompressing(false);
-      }
+    const file = e.currentTarget.files?.[0];
+    if (!file) return;
+    e.currentTarget.value = ''; // Allow the same file to be picked again.
+    const revision = ++attachmentRevisionRef.current;
+    setIsCompressing(true);
+    try {
+      const nextImage = await compressImage(file);
+      if (attachmentRevisionRef.current === revision) setSelectedImage(nextImage);
+    } catch (err) {
+      console.error('Lỗi nén ảnh:', err);
+    } finally {
+      if (attachmentRevisionRef.current === revision) setIsCompressing(false);
     }
   };
 
-  const handleCameraCapture = (base64Image: string, fileName: string) => {
+  const handleCameraCapture = (base64Image: string) => {
+    attachmentRevisionRef.current++;
+    setIsCompressing(false);
     setSelectedImage(base64Image);
-    setImageName(fileName);
     setTimeout(() => {
       textareaRef.current?.focus();
     }, 100);
   };
 
   const handleRemoveImage = () => {
+    attachmentRevisionRef.current++;
+    setIsCompressing(false);
     setSelectedImage(null);
-    setImageName('');
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
-    if (nativeCameraInputRef.current) {
-      nativeCameraInputRef.current.value = '';
-    }
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    if (nativeCameraInputRef.current) nativeCameraInputRef.current.value = '';
+    textareaRef.current?.focus({ preventScroll: true });
   };
 
   return (
@@ -244,33 +241,26 @@ export default function FloatingInputIsland() {
           className="hidden"
         />
 
-        {/* Thumbnail Preview Area with Remove Button */}
         {selectedImage && (
-          <div className="relative inline-flex items-center gap-2.5 mb-2.5 p-1.5 pr-3 bg-[#f7f7f8] dark:bg-[#181818] border border-[#e5e5e5] dark:border-[#333] rounded-2xl shadow-xs">
-            <div className="relative w-12 h-12 rounded-xl overflow-hidden border border-[#dedede] dark:border-[#444] bg-black/5 shrink-0">
+          <div data-testid="composer-image-preview" className="mb-2.5 flex min-w-0 px-0.5">
+            <div className="relative isolate aspect-square w-[84px] max-w-full overflow-hidden rounded-[13px] bg-black/5 sm:w-[92px] dark:bg-white/5">
               <img
                 src={selectedImage}
                 alt="Ảnh đính kèm cây trồng"
-                className="w-full h-full object-cover"
+                className="block h-full w-full object-cover"
               />
+              <button
+                type="button"
+                onClick={handleRemoveImage}
+                aria-label="Gỡ ảnh đính kèm"
+                title="Gỡ ảnh đính kèm"
+                className="group absolute top-0 right-0 flex size-11 items-start justify-end rounded-lg p-1.5 focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-white"
+              >
+                <span aria-hidden="true" className="grid size-[22px] shrink-0 place-items-center rounded-full bg-black/85 text-white transition-colors group-hover:bg-black">
+                  <X className="size-3.5" strokeWidth={2} />
+                </span>
+              </button>
             </div>
-            <div className="flex flex-col text-left max-w-[200px]">
-              <span className="text-xs font-semibold text-[#0d0d0d] dark:text-[#ececec] truncate">
-                {imageName || 'Ảnh cây trồng'}
-              </span>
-              <span className="text-[10px] text-[#5d5d5d] dark:text-[#8e8e8e] flex items-center gap-1">
-                <ImageIcon className="w-3 h-3 text-[#0d0d0d] dark:text-white" strokeWidth={1.5} />
-                <span>Ảnh sẵn sàng để kiểm tra</span>
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={handleRemoveImage}
-              title="Hủy ảnh"
-              className="ml-1 p-1 rounded-full hover:bg-[#eaeaea] dark:hover:bg-[#333] text-[#5d5d5d] hover:text-[#0d0d0d] dark:text-[#b4b4b4] dark:hover:text-white transition-colors cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" strokeWidth={1.5} />
-            </button>
           </div>
         )}
 
@@ -278,6 +268,7 @@ export default function FloatingInputIsland() {
         <textarea
           ref={textareaRef}
           value={input}
+          aria-label="Nhập tin nhắn"
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
           onFocus={handleFocus}
@@ -299,7 +290,8 @@ export default function FloatingInputIsland() {
             {isAttachMenuOpen && (
               <div
                 ref={attachMenuRef}
-                className="absolute bottom-11 left-0 z-50 w-72 p-1.5 bg-[#ffffff] dark:bg-[#1f1f1f] border border-black/10 dark:border-white/10 rounded-2xl shadow-xl backdrop-blur-lg animate-in fade-in zoom-in-95 duration-150"
+                id={attachMenuId}
+                className="absolute bottom-11 left-0 z-50 w-[min(18rem,calc(100vw_-_3.5rem))] p-1.5 bg-[#ffffff] dark:bg-[#1f1f1f] border border-black/10 dark:border-white/10 rounded-2xl shadow-xl backdrop-blur-lg animate-in fade-in zoom-in-95 duration-150"
               >
                 <div className="px-2.5 py-1 text-[11px] font-semibold text-[#8e8e8e] uppercase tracking-wider">
                   Tùy chọn tải ảnh chẩn đoán
@@ -386,6 +378,8 @@ export default function FloatingInputIsland() {
               onClick={() => setIsAttachMenuOpen(!isAttachMenuOpen)}
               disabled={isCompressing || isStreaming}
               title="Đính kèm ảnh hoặc mở máy ảnh"
+              aria-expanded={isAttachMenuOpen}
+              aria-controls={isAttachMenuOpen ? attachMenuId : undefined}
               className={
                 'p-1.5 rounded-full transition-all hover:scale-[1.05] active:scale-[0.95] cursor-pointer ' +
                 (isAttachMenuOpen
@@ -408,7 +402,7 @@ export default function FloatingInputIsland() {
             </button>
 
             {isCompressing && (
-              <span className="text-[11px] text-[#8e8e8e] italic animate-pulse">
+              <span role="status" className="text-[11px] text-[#8e8e8e] italic animate-pulse">
                 Đang xử lý ảnh...
               </span>
             )}
