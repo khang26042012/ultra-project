@@ -7,6 +7,8 @@ import CameraCaptureModal from '@/components/camera/CameraCaptureModal';
 import { getChatModelSelection, REASONING_LABELS } from '@/lib/chatModels';
 import type { ChatModelId } from '@/lib/chatModels';
 import { ComposerEffortPanel, ComposerModelPicker } from './ComposerModelControls';
+import { useVoiceInput } from '@/hooks/useVoiceInput';
+import { VoiceInputButton, VoiceRecordingStrip } from './VoiceInput';
 
 // Client-side image compressor: scales max dimension to 1400px and outputs clean JPEG base64
 const compressImage = (file: File): Promise<string> => {
@@ -81,9 +83,21 @@ export default function FloatingInputIsland() {
   const { family, variant } = getChatModelSelection(selectedModel);
   const effortLabel = family.variants.length > 1 ? REASONING_LABELS[variant.effort] : null;
   const hasDraft = input.length > 0;
+  const voice = useVoiceInput({
+    value: input,
+    onChange: setInput,
+    disabled: isStreaming || isCompressing || isCameraOpen || isModelPickerOpen,
+    onActiveChange: (active) => {
+      if (active) {
+        setIsAttachMenuOpen(false);
+        setIsEffortPanelOpen(false);
+      }
+    },
+    onDraftReady: () => window.requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true })),
+  });
   const expanded = hasFocus || hasDraft || selectedImage !== null || isCompressing
-    || isAttachMenuOpen || isEffortPanelOpen || isModelPickerOpen;
-  const canSend = (input.trim().length > 0 || selectedImage !== null) && !isStreaming && !isCompressing;
+    || isAttachMenuOpen || isEffortPanelOpen || isModelPickerOpen || voice.active;
+  const canSend = (input.trim().length > 0 || selectedImage !== null) && !isStreaming && !isCompressing && !voice.active;
 
   useLayoutEffect(() => {
     const textarea = textareaRef.current;
@@ -104,7 +118,7 @@ export default function FloatingInputIsland() {
     });
     observer.observe(textarea);
     return () => observer.disconnect();
-  }, [input, expanded]);
+  }, [input, expanded, voice.active]);
 
   useEffect(() => {
     return () => {
@@ -240,6 +254,10 @@ export default function FloatingInputIsland() {
         <input ref={fileInputRef} type="file" accept="image/*" onChange={handleFileChange} className="hidden" />
         <input ref={nativeCameraInputRef} type="file" accept="image/*" capture="environment" onChange={handleFileChange} className="hidden" />
 
+        {voice.active ? (
+          <VoiceRecordingStrip voice={voice} />
+        ) : (
+          <>
         <div className={`transition-[padding-bottom] duration-200 ease-out motion-reduce:transition-none ${expanded ? 'pb-11' : 'pb-0'}`}>
           {selectedImage && (
             <div data-testid="composer-image-preview" className="mb-2 ml-1 mt-1 flex min-w-0">
@@ -406,7 +424,7 @@ export default function FloatingInputIsland() {
           </div>
 
           <div className="flex shrink-0 items-center gap-0.5 sm:gap-1.5">
-            {!isStreaming && (
+            {!isStreaming && expanded && (
               <button
                 type="button"
                 onClick={() => setIsCameraOpen(true)}
@@ -417,6 +435,7 @@ export default function FloatingInputIsland() {
                 <Camera aria-hidden="true" className="size-[18px]" strokeWidth={1.6} />
               </button>
             )}
+            {!isStreaming && <VoiceInputButton voice={voice} />}
             {isStreaming ? (
               <button type="button" title="Dừng phản hồi" onClick={stopStreaming}
                 className="pointer-events-auto grid size-9 shrink-0 place-items-center rounded-full bg-neutral-950 text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-500 dark:bg-white dark:text-neutral-950">
@@ -430,6 +449,8 @@ export default function FloatingInputIsland() {
             ) : null}
           </div>
         </div>
+          </>
+        )}
       </div>
 
       {isModelPickerOpen && <ComposerModelPicker value={selectedModel} onDone={closeModels} onDismiss={() => closeModels()} />}
