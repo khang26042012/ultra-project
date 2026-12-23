@@ -167,11 +167,14 @@ export async function POST(req: NextRequest) {
   const targetModel = resolveChatGatewayModel(model, process.env.DEFAULT_MODEL);
 
   let isCancelled = false;
+  const cancelVision = new AbortController();
+  const visionSignal = AbortSignal.any([req.signal, cancelVision.signal]);
   let keepAliveInterval: NodeJS.Timeout | null = null;
 
   const stream = new ReadableStream({
     cancel() {
       isCancelled = true;
+      cancelVision.abort();
       if (keepAliveInterval) clearInterval(keepAliveInterval);
     },
     async start(controller) {
@@ -248,6 +251,7 @@ export async function POST(req: NextRequest) {
         } : {}),
       });
       const safeVisionReply = (result: VisionSegmentationResult) => {
+        if (result.experimental_timing?.attempt === 'capacity' || result.experimental_timing?.attempt === 'queue_timeout' || result.experimental_timing?.attempt === 'deadline') return result.summary;
         if (isCandidateVisionSource(result.source) && result.status === 'localized') {
           return 'Kết quả chỉ gợi ý vùng nghi ngờ, chưa đủ căn cứ để xác định bệnh. Bác có thể mở phần **Xem vùng nghi ngờ** ở trên. Nếu cần kiểm tra kỹ hơn, chụp thêm hai mặt lá dưới ánh sáng đều và một ảnh toàn cây nhé.';
         }
@@ -260,7 +264,7 @@ export async function POST(req: NextRequest) {
       try {
         if (currentTurnImage && !isCancelled && !req.signal.aborted) {
           sendEvent({ type: 'vision_segmenting' });
-          precomputedVisionResult = await segmentAndAnnotateCropLesion(currentTurnImage, { experimentalYolo: experimentalYolo === true, signal: req.signal });
+          precomputedVisionResult = await segmentAndAnnotateCropLesion(currentTurnImage, { experimentalYolo: experimentalYolo === true, signal: visionSignal });
           emitVisionResult(precomputedVisionResult);
           activeMessages.push({
             role: 'system',
@@ -428,7 +432,7 @@ export async function POST(req: NextRequest) {
                   }
                   if (imageToSegment) {
                     sendEvent({ type: 'vision_segmenting' });
-                    visionResult = await segmentAndAnnotateCropLesion(imageToSegment, { signal: req.signal });
+                    visionResult = await segmentAndAnnotateCropLesion(imageToSegment, { signal: visionSignal });
                     precomputedVisionResult = visionResult;
                     emitVisionResult(visionResult);
                   }

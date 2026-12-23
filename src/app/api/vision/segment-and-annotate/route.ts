@@ -25,6 +25,9 @@ export async function POST(req: NextRequest) {
     const experimental = result.experimental_timing;
     if (experimental) {
       for (const [label, ms] of [
+        ['yolo-queue', experimental.queue_ms],
+        ['yolo-render-queue', experimental.render_queue_ms],
+        ['yolo-prepare-queue', experimental.prepare_queue_ms],
         ['yolo-prepare', experimental.prepare_ms],
         ['yolo-remote', experimental.remote_ms],
         ['yolo-infer', experimental.upstream_inference_ms],
@@ -32,7 +35,11 @@ export async function POST(req: NextRequest) {
         ['yolo-overlay', experimental.overlay_ms],
       ] as const) if (ms !== undefined && Number.isFinite(ms) && ms >= 0) timing.push(`${label};dur=${ms}`);
     }
-    return NextResponse.json(result, { headers: { ...responseHeaders, 'Server-Timing': timing.join(', ') } });
+    const congested = experimental?.attempt === 'capacity' || experimental?.attempt === 'queue_timeout' || experimental?.attempt === 'deadline';
+    return NextResponse.json(result, {
+      status: congested ? 429 : 200,
+      headers: { ...responseHeaders, 'Server-Timing': timing.join(', '), ...(congested ? { 'Retry-After': '2' } : {}) },
+    });
   } catch {
     return fail('Chưa hoàn tất kiểm tra ảnh. Hãy thử lại.', 500);
   }

@@ -3,6 +3,7 @@ import https from 'node:https';
 import { performance } from 'node:perf_hooks';
 import sharp from 'sharp';
 import { renderPixelRegionOverlay } from './pixelLeafRegions';
+import { VisionFifo } from './visionFifo';
 
 // All authorization and the dedicated CA stay in this Node-only module.
 // Do not accept a URL from an HTTP request or follow upstream redirects.
@@ -13,22 +14,39 @@ const MAX_EDGE = 1400;
 const MAX_JPEG_BYTES = 6 * 1024 * 1024;
 const MAX_MASK_BYTES = 2 * 1024 * 1024;
 const REMOTE_TIMEOUT_MS = 5500;
+const QUEUE_TIMEOUT_MS = 25000;
+const PIPELINE_TIMEOUT_MS = 34000;
+const MAX_ADMITTED = 10;
+const MAX_ADMITTED_ENCODED_BYTES = 32 * 1024 * 1024;
+const MAX_ENCODED_IMAGE = 4 * Math.ceil(MAX_JPEG_BYTES / 3);
 const PNG_MAGIC = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-let inFlight = false; // Match the upstream's one-request capacity, no queue or retry.
+// Default to one. Raise this only when the private node has been sized and
+// independently tested for the same number of parallel requests.
+const configuredConcurrency = process.env.YOLO_API_CONCURRENCY?.trim() ?? '';
+const remoteSlots = new VisionFifo(/^[1-5]$/.test(configuredConcurrency) ? Number(configuredConcurrency) : 1);
+// All Sharp normalization, mask processing and optical fallback share one CPU
+// lane. They can overlap remote I/O, but never stampede local raster work.
+const imageSlots = new VisionFifo(1);
+let admitted = 0;
+let admittedEncodedBytes = 0;
 
-type Attempt = 'completed' | 'not_configured' | 'busy' | 'timeout' | 'cancelled' | 'unavailable' | 'invalid_png' | 'invalid_input';
+type Attempt = 'completed' | 'not_configured' | 'capacity' | 'queue_timeout' | 'deadline' | 'timeout' | 'cancelled' | 'unavailable' | 'invalid_png' | 'invalid_input';
 export interface YoloTiming {
   attempt: Attempt;
+  queue_ms?: number;
+  render_queue_ms?: number;
+  prepare_queue_ms?: number;
   prepare_ms?: number;
   remote_ms?: number;
   upstream_inference_ms?: number;
   upstream_total_ms?: number;
   overlay_ms?: number;
 }
-type Result =
+type Result<T> =
   | { kind: 'localized'; timing: YoloTiming; width: number; height: number; annotated: string }
   | { kind: 'abstained'; timing: YoloTiming; width: number; height: number }
-  | { kind: 'fallback' | 'invalid_input' | 'cancelled'; timing: YoloTiming };
+  | { kind: 'optical'; timing: YoloTiming; optical: T }
+  | { kind: 'capacity' | 'queue_timeout' | 'deadline' | 'invalid_input' | 'cancelled'; timing: YoloTiming };
 
 function configuration() {
   if (process.env.YOLO_API_ENABLED !== 'true' || process.env.YOLO_API_URL !== YOLO_ENDPOINT) return;
@@ -127,39 +145,101 @@ async function requestMask(image: Buffer, config: NonNullable<ReturnType<typeof 
   return { png, timing };
 }
 
-export async function localizeWithExperimentalYolo(imageBytes: Buffer, signal?: AbortSignal): Promise<Result> {
+export async function localizeWithExperimentalYolo<T>(
+  cleanBase64: string, signal: AbortSignal | undefined, opticalFallback: () => Promise<T>,
+): Promise<Result<T>> {
   if (signal?.aborted) return { kind: 'cancelled', timing: { attempt: 'cancelled' } };
-  const config = configuration();
-  if (!config) return { kind: 'fallback', timing: { attempt: 'not_configured' } };
-  if (inFlight) return { kind: 'fallback', timing: { attempt: 'busy' } };
-  inFlight = true;
+  if (cleanBase64.length > MAX_ENCODED_IMAGE) return { kind: 'invalid_input', timing: { attempt: 'invalid_input' } };
+  if (admitted >= MAX_ADMITTED || admittedEncodedBytes + cleanBase64.length > MAX_ADMITTED_ENCODED_BYTES) {
+    return { kind: 'capacity', timing: { attempt: 'capacity' } };
+  }
+  admitted++;
+  admittedEncodedBytes += cleanBase64.length;
+  const started = performance.now();
+  const budget = AbortSignal.timeout(PIPELINE_TIMEOUT_MS);
+  const jobSignal = signal ? AbortSignal.any([signal, budget]) : budget;
+  const stopped = (timing: YoloTiming): Result<T> => {
+    const result = signal?.aborted ? 'cancelled' : 'deadline';
+    return { kind: result, timing: { ...timing, attempt: result } };
+  };
+  const runOptical = async (timing: YoloTiming): Promise<Result<T>> => {
+    const wait = performance.now();
+    const release = await imageSlots.acquire(jobSignal);
+    timing.render_queue_ms = Math.round(((timing.render_queue_ms ?? 0) + elapsed(wait)) * 10) / 10;
+    if (!release) return stopped(timing);
+    try {
+      if (jobSignal.aborted) return stopped(timing);
+      const optical = await opticalFallback();
+      return jobSignal.aborted ? stopped(timing) : { kind: 'optical', timing, optical };
+    } finally { release(); }
+  };
+  let releaseUpstream: (() => void) | undefined;
   try {
+    const config = configuration();
+    if (!config) return await runOptical({ attempt: 'not_configured' });
+    const queueBudget = AbortSignal.timeout(QUEUE_TIMEOUT_MS);
+    releaseUpstream = await remoteSlots.acquire(AbortSignal.any([jobSignal, queueBudget]));
+    const queue_ms = elapsed(started);
+    if (!releaseUpstream) {
+      if (jobSignal.aborted) return stopped({ attempt: 'cancelled', queue_ms });
+      return { kind: 'queue_timeout', timing: { attempt: 'queue_timeout', queue_ms } };
+    }
+    if (jobSignal.aborted) return stopped({ attempt: 'cancelled', queue_ms });
+
+    const waitingForPrepare = performance.now();
+    const releasePrepare = await imageSlots.acquire(AbortSignal.any([jobSignal, queueBudget]));
+    const prepare_queue_ms = elapsed(waitingForPrepare);
+    if (!releasePrepare) {
+      if (jobSignal.aborted) return stopped({ attempt: 'cancelled', queue_ms, prepare_queue_ms });
+      return { kind: 'queue_timeout', timing: { attempt: 'queue_timeout', queue_ms, prepare_queue_ms } };
+    }
     const prepare = performance.now();
     let normalized: { data: Buffer; info: { width: number; height: number } };
     try {
-      const photo = sharp(imageBytes, { failOn: 'error', limitInputPixels: MAX_IMAGE_PIXELS });
+      if (jobSignal.aborted) return stopped({ attempt: 'cancelled', queue_ms, prepare_queue_ms });
+      // A queued request holds encoded input only. Decode/raster allocations happen only at a slot.
+      const photo = sharp(Buffer.from(cleanBase64, 'base64'), { failOn: 'error', limitInputPixels: MAX_IMAGE_PIXELS });
       const meta = await photo.metadata();
       if (!['jpeg', 'png', 'webp'].includes(meta.format ?? '') || (meta.pages ?? 1) > 1) throw new Error('Unsupported input');
       normalized = await photo.rotate().resize(MAX_EDGE, MAX_EDGE, { fit: 'inside', withoutEnlargement: true })
         .flatten({ background: '#f4f4f4' }).toColourspace('srgb').removeAlpha().jpeg({ quality: 89 }).toBuffer({ resolveWithObject: true });
       if (normalized.data.length > MAX_JPEG_BYTES) throw new Error('Image body limit');
     } catch {
-      return { kind: 'invalid_input', timing: { attempt: 'invalid_input', prepare_ms: elapsed(prepare) } };
+      return { kind: 'invalid_input', timing: { attempt: 'invalid_input', queue_ms, prepare_queue_ms, prepare_ms: elapsed(prepare) } };
+    } finally {
+      releasePrepare();
     }
     const prepare_ms = elapsed(prepare);
-    const { png, timing } = await requestMask(normalized.data, config, signal);
+    if (jobSignal.aborted) return stopped({ attempt: 'cancelled', queue_ms, prepare_queue_ms, prepare_ms });
+    // An HTTP disconnect cannot stop a native inference already executing on
+    // the node. Keep its slot until that request concludes or reaches its hard
+    // deadline, then discard the result for a client that already cancelled.
+    const { png, timing } = await requestMask(normalized.data, config, budget);
+    timing.queue_ms = queue_ms;
+    timing.prepare_queue_ms = prepare_queue_ms;
     timing.prepare_ms = prepare_ms;
-    if (signal?.aborted) return { kind: 'cancelled', timing: { ...timing, attempt: 'cancelled' } };
-    if (!png) return { kind: 'fallback', timing };
+    // The remote request has finished. Let the oldest waiting request advance
+    // before decoding the mask and rendering the overlay on the local CPU.
+    releaseUpstream();
+    releaseUpstream = undefined;
+    if (jobSignal.aborted) return stopped(timing);
+    if (!png) return await runOptical(timing);
+
     const { width, height } = normalized.info;
+    const wait = performance.now();
+    const releaseRender = await imageSlots.acquire(jobSignal);
+    timing.render_queue_ms = Math.round(((timing.render_queue_ms ?? 0) + elapsed(wait)) * 10) / 10;
+    if (!releaseRender) return stopped(timing);
     const overlay = performance.now();
     try {
+      if (jobSignal.aborted) return stopped(timing);
       // The private API returns an 8-bit grayscale PNG. Check the actual header,
       // exact upload dimensions and every decoded value before using any pixels.
       if (png.length < 33 || !png.subarray(0, 8).equals(PNG_MAGIC) || png.readUInt32BE(8) !== 13
         || png.toString('ascii', 12, 16) !== 'IHDR' || png.readUInt32BE(16) !== width || png.readUInt32BE(20) !== height
         || png[24] !== 8 || png[25] !== 0) throw new Error('Invalid mask header');
       const mask = await sharp(png, { failOn: 'error', limitInputPixels: MAX_EDGE * MAX_EDGE }).toColourspace('b-w').raw().toBuffer();
+      if (jobSignal.aborted) return stopped(timing);
       if (mask.length !== width * height) throw new Error('Misaligned mask');
       let foreground = 0;
       for (const value of mask) {
@@ -172,12 +252,18 @@ export async function localizeWithExperimentalYolo(imageBytes: Buffer, signal?: 
       const marked = await sharp(normalized.data)
         .composite([{ input: renderPixelRegionOverlay(mask, width, height), raw: { width, height, channels: 4 } }])
         .webp({ quality: 88 }).toBuffer();
-      return { kind: 'localized', width, height, annotated: 'data:image/webp;base64,' + marked.toString('base64'),
-        timing: { ...timing, overlay_ms: elapsed(overlay) } };
+      timing.overlay_ms = elapsed(overlay);
+      if (jobSignal.aborted) return stopped(timing);
+      return { kind: 'localized', width, height, annotated: 'data:image/webp;base64,' + marked.toString('base64'), timing };
     } catch {
-      return { kind: 'fallback', timing: { ...timing, attempt: 'invalid_png', overlay_ms: elapsed(overlay) } };
+      // Release the render stage before attempting the bounded optical fallback.
+    } finally {
+      releaseRender();
     }
+    return await runOptical({ ...timing, attempt: 'invalid_png', overlay_ms: elapsed(overlay) });
   } finally {
-    inFlight = false;
+    releaseUpstream?.();
+    admitted--;
+    admittedEncodedBytes -= cleanBase64.length;
   }
 }

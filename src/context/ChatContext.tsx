@@ -934,7 +934,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         },
         body: JSON.stringify({
           model: selectedModelRef.current,
-          messages: apiMessages,
+          // Experimental image checks return a deterministic candidate-only
+          // response. Avoid retaining or resending older conversation photos.
+          messages: imageUrl && experimentalYolo ? apiMessages.slice(-1) : apiMessages,
           webSearchEnabled: isWebSearchEnabled,
           ...(imageUrl && experimentalYolo ? { experimentalYolo: true } : {}),
         }),

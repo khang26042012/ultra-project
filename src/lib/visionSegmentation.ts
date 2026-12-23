@@ -281,7 +281,7 @@ export async function segmentAndAnnotateCropLesion(
   }
 
   if (options.experimentalYolo === true) {
-    const result = await localizeWithExperimentalYolo(Buffer.from(cleanBase64, 'base64'), options.signal);
+    const result = await localizeWithExperimentalYolo(cleanBase64, options.signal, () => analyzePixelFallback(cleanBase64, startTime));
     const experimental_timing = result.timing;
     if (result.kind === 'localized') {
       return {
@@ -296,8 +296,12 @@ export async function segmentAndAnnotateCropLesion(
     if (result.kind === 'invalid_input' || result.kind === 'cancelled') {
       return { ...notice('none', 'failed', result.kind === 'invalid_input' ? 'Không đọc được ảnh hoặc ảnh vượt giới hạn. Hãy thử ảnh JPG, PNG hoặc WebP tĩnh.' : 'Đã dừng kiểm tra ảnh.', startTime), experimental_timing };
     }
-    const optical = await analyzePixelFallback(cleanBase64, startTime);
-    return { ...optical, summary: 'Không dùng được YOLO26 thử nghiệm. ' + optical.summary, experimental_timing };
+    if (result.kind === 'optical') {
+      return { ...result.optical, summary: 'Không dùng được YOLO26 thử nghiệm. ' + result.optical.summary, experimental_timing };
+    }
+    return { ...notice('yolo26_experimental', 'abstained', result.kind === 'capacity'
+      ? 'Đang có nhiều ảnh chờ kiểm tra. Chưa phân tích ảnh này; hãy thử lại sau ít giây.'
+      : 'Đã hết thời gian chờ kiểm tra ảnh. Chưa thể kết luận; hãy thử lại sau.', startTime), experimental_timing };
   }
 
   // Preserve only explicitly configured legacy Roboflow inference. No embedded credential.
