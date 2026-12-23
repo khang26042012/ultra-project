@@ -3,641 +3,360 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  Search,
-  SlidersHorizontal,
-  ShieldCheck,
-  AlertTriangle,
-  Activity,
-  ChevronRight,
-  X,
-  MapPin,
-  Leaf,
-  Check,
+  Search, SlidersHorizontal, ShieldCheck, AlertTriangle, Activity,
+  ChevronRight, ChevronDown, X, MapPin, Leaf, BookOpen, Check,
 } from 'lucide-react';
 import { ChatProvider, useChat } from '@/context/ChatContext';
 import AppSidebar, { SidebarControls, useMobileSidebar } from '@/components/sidebar/AppSidebar';
 import AuthModal from '@/components/modals/AuthModal';
 import HelpModal from '@/components/modals/HelpModal';
-import { CropRecord } from '@/lib/cropSearch';
+import type { CropRecord, CropDisease } from '@/lib/cropSearch';
 
 const CATEGORIES = [
-  { id: 'all', label: 'Tất cả nhóm cây', icon: '🌱' },
-  { id: 'fruit', label: 'Cây ăn trái đặc sản', icon: '🍊' },
-  { id: 'grain', label: 'Lương thực & Hoa màu', icon: '🌾' },
-  { id: 'veg', label: 'Rau củ & Gia vị', icon: '🥬' },
-  { id: 'industrial', label: 'Cây công nghiệp', icon: '☕' },
-  { id: 'medicinal_forest', label: 'Dược liệu & Lâm nghiệp', icon: '🌲' },
-  { id: 'exotic_flower', label: 'Cây nhập khẩu & Hoa kiểng', icon: '🌐' },
+  { id: 'all', label: 'Tất cả nhóm cây' },
+  { id: 'fruit', label: 'Cây ăn trái đặc sản' },
+  { id: 'grain', label: 'Lương thực & Hoa màu' },
+  { id: 'veg', label: 'Rau củ & Gia vị' },
+  { id: 'industrial', label: 'Cây công nghiệp' },
+  { id: 'medicinal_forest', label: 'Dược liệu & Lâm nghiệp' },
+  { id: 'exotic_flower', label: 'Cây nhập khẩu & Hoa kiểng' },
 ];
 
 const PAGE_SIZE = 20;
+const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground';
+const numberFormat = new Intl.NumberFormat('vi-VN');
+
+function Regions({ crop }: { crop: CropRecord }) {
+  const region = Array.isArray(crop.dia_ban_pho_bien)
+    ? crop.dia_ban_pho_bien.join(', ')
+    : crop.dia_ban_pho_bien;
+  return (
+    <span className="flex items-start gap-2 min-w-0 text-muted-foreground">
+      <MapPin size={14} strokeWidth={1.7} className="mt-0.5 shrink-0" />
+      <span className="min-w-0 [overflow-wrap:anywhere]">{region || 'Toàn quốc'}</span>
+    </span>
+  );
+}
+
+function DangerBadge({ danger }: { danger: string }) {
+  const critical = /hiểm|nghiêm trọng|cực kỳ/i.test(danger);
+  const severe = /nặng|cao/i.test(danger);
+  return (
+    <span className={`inline-flex max-w-full items-start gap-1.5 rounded-md px-2.5 py-1.5 text-xs leading-snug font-medium border ${critical ? 'border-red-200 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200' : severe ? 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200' : 'bg-muted border-border text-foreground'}`}>
+      <span className="size-1.5 mt-1.5 rounded-full bg-current shrink-0" />
+      {danger || 'Chưa có mức độ'}
+    </span>
+  );
+}
+
+function DiseaseDetail({ disease }: { disease: CropDisease }) {
+  const pathogen = disease.tac_nhan;
+  const protocol = disease.phac_do_vietgap;
+  return (
+    <article className="min-w-0 text-sm leading-relaxed space-y-6 [overflow-wrap:anywhere]" aria-labelledby="active-disease-title">
+      <header className="space-y-3">
+        <DangerBadge danger={disease.muc_do_nguy_hiem} />
+        <h4 id="active-disease-title" className="text-xl font-semibold leading-snug tracking-tight">{disease.ten_benh}</h4>
+        <div className="text-muted-foreground">
+          <p><span className="font-medium text-foreground">Tác nhân: </span>{typeof pathogen === 'object' && pathogen ? `${pathogen.loai} (${pathogen.ten_khoa_hoc})` : pathogen}</p>
+          {typeof pathogen === 'object' && pathogen?.vector_truyen_benh && <p className="mt-1"><span className="font-medium text-foreground">Vật trung gian: </span>{pathogen.vector_truyen_benh}</p>}
+        </div>
+      </header>
+      <section className="border-t border-border pt-5">
+        <h5 className="flex items-center gap-2 font-semibold mb-3"><Activity size={16} strokeWidth={1.7} /> Triệu chứng điển hình</h5>
+        <ul className="space-y-2 text-muted-foreground">
+          {(Array.isArray(disease.trieu_chung_dien_hinh) ? disease.trieu_chung_dien_hinh : [disease.trieu_chung_dien_hinh]).map((symptom, index) =>
+            <li key={index} className="flex items-start gap-3"><span aria-hidden="true" className="size-1.5 rounded-full bg-foreground/55 shrink-0 mt-2" /><span>{symptom}</span></li>
+          )}
+        </ul>
+      </section>
+      {disease.phan_biet_chan_doan_kep && (
+        <section className="rounded-xl border border-border bg-muted/35 p-4 space-y-2">
+          <h5 className="flex items-start gap-2 font-semibold"><AlertTriangle size={16} strokeWidth={1.7} className="shrink-0 mt-0.5" /> Phân biệt chẩn đoán</h5>
+          <p className="text-muted-foreground">{disease.phan_biet_chan_doan_kep}</p>
+        </section>
+      )}
+      {disease.kiem_tra_thuc_dia && (
+        <section className="border-t border-border pt-5 space-y-2">
+          <h5 className="flex items-center gap-2 font-semibold"><Search size={16} strokeWidth={1.7} /> Kiểm tra thực địa</h5>
+          <p className="text-muted-foreground">{disease.kiem_tra_thuc_dia}</p>
+        </section>
+      )}
+      {protocol && (
+        <section className="rounded-xl border border-border p-4 space-y-3">
+          <h5 className="flex items-center gap-2 font-semibold"><ShieldCheck size={16} strokeWidth={1.7} /> Phác đồ điều trị sinh học VietGAP</h5>
+          {protocol.canh_tac && <div className="space-y-1"><h6 className="font-medium">Canh tác</h6><p className="text-muted-foreground">{protocol.canh_tac}</p></div>}
+          {protocol.sinh_hoc && <div className="border-t border-border pt-3 space-y-1"><h6 className="font-medium">Sinh học</h6><p className="text-muted-foreground">{protocol.sinh_hoc}</p></div>}
+        </section>
+      )}
+    </article>
+  );
+}
+
+function CropDetail({ crop, onClose }: { crop: CropRecord; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const diseases = Array.isArray(crop.danh_sach_benh) ? crop.danh_sach_benh : [];
+  const disease = diseases[activeIndex];
+
+  useEffect(() => {
+    const el = dialog.current;
+    const priorFocus = document.activeElement as HTMLElement | null;
+    el?.showModal();
+    return () => {
+      if (el?.open) el.close();
+      priorFocus?.focus({ preventScroll: true });
+    };
+  }, []);
+
+  return (
+    <dialog
+      ref={dialog}
+      aria-labelledby="crop-detail-title"
+      onCancel={(e) => { e.preventDefault(); onClose(); }}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      className="fixed inset-0 m-auto h-[100dvh] w-full max-w-none max-h-none overflow-hidden border-0 bg-background text-foreground p-0 backdrop:bg-black/50 sm:h-auto sm:max-h-[min(90dvh,950px)] sm:max-w-4xl sm:w-[calc(100%_-_2rem)] sm:rounded-2xl sm:border sm:border-border sm:shadow-2xl"
+    >
+      <div className="flex flex-col h-full max-h-[inherit] min-h-0">
+        <header className="shrink-0 border-b border-border px-4 sm:px-6 pt-[max(1rem,env(safe-area-inset-top))] pb-4">
+          <div className="flex items-center justify-between gap-3 mb-3">
+            <span className="flex items-center gap-2 text-xs font-medium text-muted-foreground"><BookOpen size={15} strokeWidth={1.7} /> Hồ sơ cây trồng</span>
+            <button type="button" aria-label="Đóng hồ sơ cây trồng" onClick={onClose} autoFocus className={`grid place-items-center size-10 shrink-0 rounded-lg border border-border hover:bg-muted cursor-pointer ${FOCUS}`}>
+              <X size={19} strokeWidth={1.7} />
+            </button>
+          </div>
+          <h2 id="crop-detail-title" className="text-[1.45rem] sm:text-3xl font-semibold leading-tight tracking-tight [overflow-wrap:anywhere]">{crop.name_vi}</h2>
+          <p className="mt-2 text-sm text-muted-foreground font-serif italic [overflow-wrap:anywhere]">{crop.scientific_name}</p>
+          <div className="mt-3 flex items-center flex-wrap gap-2 text-xs">
+            <span className="rounded-md bg-muted px-2 py-1 text-muted-foreground font-mono">{crop.id}</span>
+            <span className="rounded-md bg-muted px-2 py-1 font-medium">{diseases.length} bệnh</span>
+          </div>
+        </header>
+
+        <div className="overflow-y-auto overscroll-contain min-h-0 flex-1 px-4 sm:px-6 pt-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+          <section className="space-y-2 pb-6">
+            <h3 className="flex items-center gap-2 text-sm font-semibold"><Leaf size={16} strokeWidth={1.7} /> Đặc tính nông học & địa bàn</h3>
+            <p className="text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{crop.dac_tinh_sinh_thai}</p>
+            <div className="text-xs leading-relaxed"><Regions crop={crop} /></div>
+          </section>
+
+          {disease && (
+            <section className="border-t border-border pt-5">
+              <div className="flex items-center justify-between gap-3 mb-4">
+                <h3 className="font-semibold text-base flex items-center gap-2"><Activity size={18} strokeWidth={1.7} /> Hồ sơ bệnh học</h3>
+                <span className="text-xs text-muted-foreground shrink-0">{diseases.length} bệnh</span>
+              </div>
+              <div className="grid gap-5 md:grid-cols-[minmax(0,220px)_minmax(0,1fr)] md:gap-6">
+                <div className="min-w-0">
+                  <button type="button" aria-expanded={pickerOpen} aria-controls="crop-disease-options" onClick={() => setPickerOpen((prev) => !prev)} className={`flex md:hidden w-full items-center gap-3 justify-between rounded-xl border border-border p-3 text-left text-sm cursor-pointer hover:bg-muted ${FOCUS}`}>
+                    <span className="min-w-0"><span className="block text-xs text-muted-foreground mb-1">Chọn bệnh · {activeIndex + 1}/{diseases.length}</span><span className="font-medium block [overflow-wrap:anywhere]">{disease.ten_benh}</span></span>
+                    <ChevronDown size={17} className={`shrink-0 transition-transform ${pickerOpen ? 'rotate-180' : ''}`} />
+                  </button>
+                  <div id="crop-disease-options" className={`${pickerOpen ? 'block' : 'hidden'} md:block mt-2 md:mt-0 rounded-xl p-1 border border-border`} role="group" aria-label="Danh sách bệnh">
+                    {diseases.map((item, index) => (
+                      <button key={index} type="button" aria-pressed={activeIndex === index} onClick={() => { setActiveIndex(index); setPickerOpen(false); }} className={`flex w-full items-start gap-2 rounded-lg p-3 text-left text-sm leading-snug cursor-pointer transition-colors ${activeIndex === index ? 'bg-foreground text-background' : 'text-foreground hover:bg-muted'} ${FOCUS}`}>
+                        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{item.ten_benh}</span>
+                        {activeIndex === index && <Check size={15} className="shrink-0 mt-0.5" />}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <DiseaseDetail disease={disease} />
+              </div>
+            </section>
+          )}
+        </div>
+      </div>
+    </dialog>
+  );
+}
 
 function CropsEncyclopediaView() {
   const router = useRouter();
   const { createNewChat, isSidebarOpen } = useChat();
   const isMobile = useMobileSidebar();
   const sidebarTrigger = useRef<HTMLButtonElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
 
   const [crops, setCrops] = useState<CropRecord[]>([]);
   const [totalCount, setTotalCount] = useState(0);
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [hasMore, setHasMore] = useState(true);
-
+  const [hasMore, setHasMore] = useState(false);
+  const [error, setError] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [selectedTopic, setSelectedTopic] = useState('all');
-  const [isFilterOpen, setIsFilterOpen] = useState(false);
-
   const [selectedCrop, setSelectedCrop] = useState<CropRecord | null>(null);
-  const [activeDiseaseTab, setActiveDiseaseTab] = useState(0);
+  const [retry, setRetry] = useState(0);
+  const offsetRef = useRef(0);
+  const requestVersion = useRef(0);
+  const busyMore = useRef(false);
 
-  const filterMenuRef = useRef<HTMLDivElement>(null);
-  const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const sentinelRef = useRef<HTMLDivElement>(null);
-
-  // Debounce search query
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedQuery(searchQuery.trim());
-    }, 250);
+    const timer = setTimeout(() => setDebouncedQuery(searchQuery.trim()), 250);
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
-  // Click outside filter dropdown to close
   useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (
-        filterMenuRef.current &&
-        !filterMenuRef.current.contains(event.target as Node)
-      ) {
-        setIsFilterOpen(false);
-      }
-    }
-    if (isFilterOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-    };
-  }, [isFilterOpen]);
+    const version = ++requestVersion.current;
+    const controller = new AbortController();
+    const params = new URLSearchParams({ topic: selectedTopic, q: debouncedQuery, limit: String(PAGE_SIZE), offset: '0' });
 
-  // Initial fetch on debouncedQuery or selectedTopic change
-  useEffect(() => {
-    let isCancelled = false;
-
-    async function fetchInitialCrops() {
+    queueMicrotask(async () => {
+      if (controller.signal.aborted || requestVersion.current !== version) return;
+      busyMore.current = false;
+      offsetRef.current = 0;
       setLoadingInitial(true);
-      setHasMore(true);
-
+      setLoadingMore(false);
+      setHasMore(false);
+      setError(false);
+      scrollContainerRef.current?.scrollTo({ top: 0 });
       try {
-        const url = `/api/crops?topic=${encodeURIComponent(
-          selectedTopic
-        )}&q=${encodeURIComponent(debouncedQuery)}&limit=${PAGE_SIZE}&offset=0`;
-        const res = await fetch(url);
+        const res = await fetch(`/api/crops?${params}`, { signal: controller.signal });
         const data = await res.json();
-
-        if (!isCancelled && data.success) {
-          const fetchedCrops = Array.isArray(data.crops) ? data.crops : [];
-          setCrops(fetchedCrops);
-          offsetRef.current = fetchedCrops.length;
-          setTotalCount(data.total || 0);
-          setHasMore(fetchedCrops.length < (data.total || 0));
+        if (!res.ok || !data.success || !Array.isArray(data.crops)) throw new Error('Crop request failed');
+        if (requestVersion.current !== version || controller.signal.aborted) return;
+        setCrops(data.crops);
+        offsetRef.current = data.crops.length;
+        setTotalCount(data.total || 0);
+        setHasMore(data.crops.length < (data.total || 0));
+      } catch {
+        if (requestVersion.current === version && !controller.signal.aborted) {
+          setCrops([]);
+          setTotalCount(0);
+          setError(true);
         }
-      } catch (err) {
-        console.error('Failed to load initial crops:', err);
       } finally {
-        if (!isCancelled) {
-          setLoadingInitial(false);
-        }
+        if (requestVersion.current === version && !controller.signal.aborted) setLoadingInitial(false);
       }
-    }
+    });
 
-    fetchInitialCrops();
-
-    return () => {
-      isCancelled = true;
-    };
-  }, [debouncedQuery, selectedTopic]);
-
-  // Load more for infinite scroll
-  const offsetRef = useRef(0);
+    return () => { controller.abort(); };
+  }, [debouncedQuery, selectedTopic, retry]);
 
   const loadMore = useCallback(async () => {
-    if (loadingMore || !hasMore || loadingInitial) return;
-
+    if (busyMore.current || !hasMore || loadingInitial) return;
+    const version = requestVersion.current;
+    const offset = offsetRef.current;
+    busyMore.current = true;
     setLoadingMore(true);
+    setError(false);
     try {
-      const offset = offsetRef.current;
-      const url = `/api/crops?topic=${encodeURIComponent(
-        selectedTopic
-      )}&q=${encodeURIComponent(
-        debouncedQuery
-      )}&limit=${PAGE_SIZE}&offset=${offset}`;
-      const res = await fetch(url);
+      const params = new URLSearchParams({ topic: selectedTopic, q: debouncedQuery, limit: String(PAGE_SIZE), offset: String(offset) });
+      const res = await fetch(`/api/crops?${params}`);
       const data = await res.json();
-
-      if (data.success && Array.isArray(data.crops)) {
-        const nextCrops = data.crops;
-        if (nextCrops.length === 0) {
-          setHasMore(false);
-        } else {
-          setCrops((prev) => {
-            const combined = [...prev, ...nextCrops];
-            offsetRef.current = combined.length;
-            if (combined.length >= (data.total || 0)) {
-              setHasMore(false);
-            }
-            return combined;
-          });
-        }
-      } else {
+      if (!res.ok || !data.success || !Array.isArray(data.crops)) throw new Error('Crop request failed');
+      if (version !== requestVersion.current) return;
+      const next: CropRecord[] = data.crops;
+      offsetRef.current = offset + next.length;
+      setCrops((previous) => [...previous, ...next]);
+      setHasMore(next.length > 0 && offsetRef.current < (data.total || 0));
+    } catch {
+      if (version === requestVersion.current) {
+        setError(true);
         setHasMore(false);
       }
-    } catch (err) {
-      console.error('Failed to load more crops:', err);
-      setHasMore(false);
     } finally {
-      setLoadingMore(false);
+      if (version === requestVersion.current) {
+        busyMore.current = false;
+        setLoadingMore(false);
+      }
     }
-  }, [
-    loadingMore,
-    hasMore,
-    loadingInitial,
-    selectedTopic,
-    debouncedQuery,
-  ]);
+  }, [hasMore, loadingInitial, selectedTopic, debouncedQuery]);
 
-  // IntersectionObserver for infinite scrolling sentinel
   useEffect(() => {
     const sentinel = sentinelRef.current;
-    if (!sentinel) return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const first = entries[0];
-        if (first.isIntersecting && hasMore && !loadingMore && !loadingInitial) {
-          loadMore();
-        }
-      },
-      {
-        root: scrollContainerRef.current,
-        threshold: 0.1,
-        rootMargin: '250px',
-      }
-    );
-
+    if (!sentinel || !hasMore || loadingInitial || loadingMore) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries[0]?.isIntersecting) loadMore();
+    }, { root: scrollContainerRef.current, threshold: 0.1, rootMargin: '250px' });
     observer.observe(sentinel);
     return () => observer.disconnect();
   }, [hasMore, loadingMore, loadingInitial, loadMore]);
 
-  const renderDangerBadge = (danger: string) => {
-    if (danger.includes('Hiểm') || danger.includes('Cực kỳ') || danger.includes('Nghiêm trọng')) {
-      return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-50 text-red-700 border border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-900/50">
-          <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />
-          Hiểm nghèo
-        </span>
-      );
-    }
-    if (danger.includes('Nặng') || danger.includes('Cao')) {
-      return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900/50">
-          <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-          Nguy cơ cao
-        </span>
-      );
-    }
-    return (
-      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-900/50">
-        <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-        Trung bình
-      </span>
-    );
-  };
-
   const activeCategory = CATEGORIES.find((c) => c.id === selectedTopic);
 
   return (
-    <div className="flex h-[100dvh] w-screen overflow-hidden bg-[#ffffff] dark:bg-[#141414] text-[#0d0d0d] dark:text-[#ececec]">
+    <div className="flex h-[100dvh] w-screen overflow-hidden bg-background text-foreground">
       <AppSidebar isMobile={isMobile} triggerRef={sidebarTrigger} />
-
-      <div
-        inert={isMobile && isSidebarOpen}
-        className="flex-1 flex flex-col h-full min-w-0 relative bg-[#ffffff] dark:bg-[#141414] overflow-hidden"
-      >
-        <SidebarControls
-          triggerRef={sidebarTrigger}
-          onNewChat={() => { createNewChat(); router.push('/'); }}
-        />
-
-        {/* Scrollable Content Viewport */}
-        <div
-          ref={scrollContainerRef}
-          className="flex-1 overflow-y-auto min-h-0 bg-[#ffffff] dark:bg-[#141414] pt-4"
-        >
-          {/* Header Section */}
-          <section className="pt-10 pb-6 px-4 text-center">
-            <div className="max-w-2xl mx-auto space-y-2">
-              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0d0d0d] dark:text-white">
-                Kho dữ liệu cây trồng
-              </h1>
-              <p className="text-xs sm:text-sm text-[#737373] dark:text-[#a3a3a3] max-w-lg mx-auto leading-relaxed">
-                Tra cứu toàn diện hồ sơ bệnh học thực vật, triệu chứng lâm sàng và phác đồ sinh học VietGAP an toàn.
-              </p>
-            </div>
-          </section>
-
-          {/* Search Bar & Filter Button */}
-          <main className="max-w-6xl mx-auto px-4 pb-12 space-y-6">
-            <div className="max-w-2xl mx-auto space-y-2.5">
-              <div className="relative flex items-center gap-2">
-                {/* Search Input */}
-                <div className="relative flex-1">
-                  <Search
-                    className="w-4 h-4 absolute left-4 top-1/2 -translate-y-1/2 text-[#8e8e8e]"
-                    strokeWidth={1.5}
-                  />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Tìm theo tên cây (sầu riêng, bưởi, lúa...), tên khoa học hoặc bệnh..."
-                    className="w-full pl-11 pr-10 py-2.5 sm:py-3 rounded-[24px] bg-[#f9f9f9] dark:bg-[#1f1f1f] border border-[#e5e5e5] dark:border-[#2e2e2e] text-xs sm:text-sm text-[#0d0d0d] dark:text-white placeholder:text-[#8e8e8e] focus:outline-hidden focus:border-[#0d0d0d] dark:focus:border-white transition-colors shadow-2xs"
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery('')}
-                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#8e8e8e] hover:text-[#0d0d0d] dark:hover:text-white p-1 rounded-full cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" strokeWidth={1.5} />
-                    </button>
-                  )}
-                </div>
-
-                {/* Filter Button */}
-                <div className="relative" ref={filterMenuRef}>
-                  <button
-                    type="button"
-                    onClick={() => setIsFilterOpen((prev) => !prev)}
-                    className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 sm:py-3 rounded-[24px] text-xs font-medium border transition-all cursor-pointer shrink-0 ${
-                      selectedTopic !== 'all'
-                        ? 'bg-[#0d0d0d] text-white dark:bg-white dark:text-black border-transparent shadow-xs'
-                        : 'bg-[#f9f9f9] hover:bg-[#eaeaea] text-[#0d0d0d] dark:bg-[#1f1f1f] dark:hover:bg-[#252525] dark:text-white border-[#e5e5e5] dark:border-[#2e2e2e]'
-                    }`}
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5" strokeWidth={1.5} />
-                    <span>Bộ lọc</span>
-                    {selectedTopic !== 'all' && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse ml-0.5" />
-                    )}
-                  </button>
-
-                  {/* Filter Dropdown Popover */}
-                  {isFilterOpen && (
-                    <div className="absolute right-0 top-full mt-2 w-64 p-1.5 rounded-2xl bg-[#ffffff] dark:bg-[#1f1f1f] border border-[#e5e5e5] dark:border-[#2e2e2e] shadow-xl z-30 space-y-0.5 animate-in fade-in zoom-in-95 duration-100">
-                      <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#737373] dark:text-[#8e8e8e]">
-                        Chọn nhóm cây trồng
-                      </div>
-                      {CATEGORIES.map((cat) => {
-                        const isSelected = selectedTopic === cat.id;
-                        return (
-                          <button
-                            key={cat.id}
-                            type="button"
-                            onClick={() => {
-                              setSelectedTopic(cat.id);
-                              setIsFilterOpen(false);
-                            }}
-                            className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer text-left ${
-                              isSelected
-                                ? 'bg-[#f0f0f0] dark:bg-[#2a2a2a] text-[#0d0d0d] dark:text-white font-semibold'
-                                : 'hover:bg-[#f7f7f7] dark:hover:bg-[#262626] text-[#525252] dark:text-[#cccccc]'
-                            }`}
-                          >
-                            <span className="flex items-center gap-2 truncate">
-                              <span>{cat.icon}</span>
-                              <span className="truncate">{cat.label}</span>
-                            </span>
-                            {isSelected && (
-                              <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+      <div inert={isMobile && isSidebarOpen} className="flex-1 flex flex-col h-full min-w-0 relative overflow-hidden">
+        <SidebarControls triggerRef={sidebarTrigger} onNewChat={() => { createNewChat(); router.push('/'); }} />
+        <div ref={scrollContainerRef} className="flex-1 overflow-y-auto overscroll-contain min-h-0">
+          <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 pt-20 sm:pt-24 pb-[max(2rem,env(safe-area-inset-bottom))]">
+            <header className="pb-6 sm:pb-8 border-b border-border">
+              <div className="flex items-center gap-2 mb-3 text-xs font-semibold tracking-widest uppercase text-muted-foreground"><BookOpen size={15} strokeWidth={1.7} /> AgriVision · Thư viện</div>
+              <h1 className="text-3xl sm:text-4xl tracking-tight leading-tight font-semibold">Toàn thư cây trồng</h1>
+              <p className="text-sm leading-relaxed text-muted-foreground mt-3 max-w-xl">Tra cứu đặc tính nông học, địa bàn, triệu chứng bệnh và phác đồ VietGAP trong kho dữ liệu cây trồng.</p>
+            </header>
+            <div className="sticky top-0 z-10 bg-background py-4 space-y-3">
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <label className="relative flex-1 min-w-0">
+                  <span className="sr-only">Tìm cây trồng hoặc bệnh</span>
+                  <Search size={18} strokeWidth={1.7} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+                  <input type="search" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Tìm tên cây, tên khoa học hoặc bệnh…" className={`w-full min-w-0 h-12 rounded-xl border border-border bg-muted/30 pl-11 pr-11 text-base sm:text-sm placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:appearance-none ${FOCUS}`} />
+                  {searchQuery && <button type="button" aria-label="Xóa tìm kiếm" onClick={() => setSearchQuery('')} className={`absolute right-2 top-1/2 -translate-y-1/2 size-9 grid place-items-center rounded-lg hover:bg-muted cursor-pointer ${FOCUS}`}><X size={15} /></button>}
+                </label>
+                <label className="relative sm:max-w-[250px] min-w-0">
+                  <span className="sr-only">Lọc nhóm cây trồng</span>
+                  <SlidersHorizontal size={16} strokeWidth={1.7} className="absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <select value={selectedTopic} onChange={(e) => setSelectedTopic(e.target.value)} className={`h-12 w-full appearance-none bg-background border border-border pl-10 pr-9 rounded-xl text-sm font-medium cursor-pointer ${FOCUS}`}>
+                    {CATEGORIES.map((cat) => <option key={cat.id} value={cat.id}>{cat.label}</option>)}
+                  </select>
+                  <ChevronDown size={15} className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-muted-foreground" />
+                </label>
               </div>
-
-              {/* Active Filter Pill */}
-              {selectedTopic !== 'all' && activeCategory && (
-                <div className="flex items-center gap-1.5 text-xs text-[#737373] dark:text-[#a3a3a3] pl-2">
-                  <span>Đang lọc:</span>
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#f4f4f4] dark:bg-[#222222] text-[#0d0d0d] dark:text-white font-medium text-[11px]">
-                    {activeCategory.icon} {activeCategory.label}
-                    <button
-                      type="button"
-                      onClick={() => setSelectedTopic('all')}
-                      className="hover:text-red-500 cursor-pointer ml-0.5"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </span>
-                </div>
-              )}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <p aria-live="polite" className="font-medium text-muted-foreground">{loadingInitial ? 'Đang tải...' : `${numberFormat.format(totalCount)} cây trồng${debouncedQuery ? ' phù hợp' : ''}`}</p>
+                {selectedTopic !== 'all' && <button type="button" onClick={() => setSelectedTopic('all')} className={`inline-flex items-center gap-1.5 bg-muted rounded-lg px-2 py-1 font-medium cursor-pointer ${FOCUS}`}>{activeCategory?.label} <X size={13} /></button>}
+              </div>
             </div>
 
-            {/* Crops Grid */}
             {loadingInitial ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-4">
-                {Array.from({ length: 6 }).map((_, i) => (
-                  <div
-                    key={i}
-                    className="p-5 rounded-2xl bg-[#f9f9f9] dark:bg-[#1a1a1a] border border-[#e5e5e5] dark:border-[#262626] animate-pulse space-y-3"
-                  >
-                    <div className="h-5 bg-[#e5e5e5] dark:bg-[#262626] rounded-md w-1/2" />
-                    <div className="h-3 bg-[#e5e5e5] dark:bg-[#262626] rounded-md w-3/4" />
-                    <div className="h-12 bg-[#e5e5e5] dark:bg-[#262626] rounded-md w-full" />
-                  </div>
-                ))}
+              <div aria-busy="true" className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,250px),1fr))] gap-3">
+                {Array.from({ length: 6 }).map((_, i) => <div key={i} className="h-40 animate-pulse rounded-xl bg-muted/40 border border-border p-4 space-y-4"><div className="h-4 w-2/3 rounded bg-muted" /><div className="h-3 w-1/2 rounded bg-muted" /><div className="h-3 w-full rounded bg-muted" /></div>)}
               </div>
             ) : crops.length === 0 ? (
-              <div className="text-center py-16 space-y-3">
-                <div className="w-12 h-12 mx-auto rounded-full bg-[#f4f4f4] dark:bg-[#1f1f1f] flex items-center justify-center text-xl">
-                  🔍
-                </div>
-                <h3 className="font-semibold text-sm text-[#0d0d0d] dark:text-white">
-                  Không tìm thấy loài cây phù hợp
-                </h3>
-                <p className="text-xs text-[#737373] dark:text-[#a3a3a3] max-w-sm mx-auto">
-                  Thử tìm kiếm với tên gọi khác hoặc chuyển về &quot;Tất cả nhóm cây&quot;
-                </p>
+              <div className="border border-dashed border-border rounded-xl py-14 px-4 text-center space-y-3">
+                <Search size={28} strokeWidth={1.4} className="mx-auto text-muted-foreground" />
+                <h2 className="font-semibold">{error ? 'Không tải được dữ liệu' : 'Không tìm thấy cây trồng phù hợp'}</h2>
+                <p className="text-sm text-muted-foreground">{error ? 'Vui lòng thử lại.' : 'Thử tên gọi khác hoặc xem tất cả nhóm cây.'}</p>
+                <button type="button" onClick={() => { if (error) setRetry(v => v + 1); else { setSelectedTopic('all'); setSearchQuery(''); } }} className={`rounded-lg border border-border py-2 px-4 text-sm font-medium bg-muted hover:bg-background cursor-pointer ${FOCUS}`}>{error ? 'Tải lại' : 'Xóa bộ lọc'}</button>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-2">
-                {crops.map((crop) => {
-                  const diseasesCount = Array.isArray(crop.danh_sach_benh)
-                    ? crop.danh_sach_benh.length
-                    : 0;
-                  const regions = Array.isArray(crop.dia_ban_pho_bien)
-                    ? crop.dia_ban_pho_bien.slice(0, 3).join(', ')
-                    : crop.dia_ban_pho_bien;
-
-                  return (
-                    <div
-                      key={crop.id}
-                      onClick={() => {
-                        setSelectedCrop(crop);
-                        setActiveDiseaseTab(0);
-                      }}
-                      className="group p-5 rounded-2xl bg-[#ffffff] dark:bg-[#1a1a1a] border border-[#e5e5e5] dark:border-[#262626] hover:border-[#0d0d0d] dark:hover:border-white/40 transition-all hover:shadow-md cursor-pointer flex flex-col justify-between space-y-4"
-                    >
-                      <div className="space-y-2">
-                        <div className="flex items-start justify-between gap-2">
-                          <h3 className="font-bold text-base text-[#0d0d0d] dark:text-white group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
-                            {crop.name_vi}
-                          </h3>
-                          <span className="text-[11px] font-mono px-2 py-0.5 rounded-md bg-[#f4f4f4] dark:bg-[#252525] text-[#737373] dark:text-[#a3a3a3] border border-[#e5e5e5]/50 dark:border-[#333]/50 shrink-0">
-                            {diseasesCount} bệnh
-                          </span>
-                        </div>
-                        <p className="text-xs italic font-serif text-[#737373] dark:text-[#a3a3a3] truncate">
-                          {crop.scientific_name}
-                        </p>
-                        <p className="text-xs text-[#525252] dark:text-[#b3b3b3] line-clamp-2 leading-relaxed">
-                          {crop.dac_tinh_sinh_thai}
-                        </p>
-                      </div>
-
-                      <div className="pt-2 border-t border-[#f0f0f0] dark:border-[#262626] flex items-center justify-between text-[11px] text-[#737373] dark:text-[#8e8e8e]">
-                        <span className="flex items-center gap-1 truncate max-w-[80%]">
-                          <MapPin className="w-3 h-3 shrink-0" />
-                          <span className="truncate">{regions || 'Toàn quốc'}</span>
-                        </span>
-                        <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-                      </div>
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,250px),1fr))] gap-3">
+                {crops.map((crop) => (
+                  <button key={crop.id} type="button" onClick={() => setSelectedCrop(crop)} className={`group min-w-0 flex flex-col rounded-xl bg-background border border-border p-4 text-left hover:border-foreground/50 hover:bg-muted/20 transition-colors cursor-pointer ${FOCUS}`}>
+                    <div className="flex items-center gap-2 mb-3">
+                      <span className="grid place-items-center size-9 rounded-lg bg-muted border border-border/70"><Leaf size={18} strokeWidth={1.6}/></span>
+                      <span className="ml-auto rounded-md bg-muted px-2 py-1 text-xs font-medium">{crop.danh_sach_benh?.length || 0} bệnh</span>
                     </div>
-                  );
-                })}
+                    <h2 className="font-semibold text-base leading-snug tracking-tight [overflow-wrap:anywhere]">{crop.name_vi}</h2>
+                    <p className="mt-1 text-xs font-serif italic text-muted-foreground [overflow-wrap:anywhere]">{crop.scientific_name}</p>
+                    <p className="mt-3 mb-4 line-clamp-2 text-sm text-muted-foreground leading-relaxed">{crop.dac_tinh_sinh_thai}</p>
+                    <div className="mt-auto w-full border-t border-border pt-3 flex items-center justify-between gap-2 text-xs">
+                      <span className="min-w-0 line-clamp-2"><Regions crop={crop} /></span>
+                      <ChevronRight size={17} strokeWidth={1.7} className="shrink-0 text-muted-foreground group-hover:text-foreground transition-colors" />
+                    </div>
+                  </button>
+                ))}
               </div>
             )}
-
-            {/* Infinite Scroll Sentinel */}
-            <div ref={sentinelRef} className="py-6 flex justify-center">
-              {loadingMore ? (
-                <div className="flex items-center gap-2 text-xs text-[#737373] dark:text-[#a3a3a3]">
-                  <span className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
-                  <span>Đang tải thêm cây trồng...</span>
-                </div>
-              ) : !hasMore && crops.length > 0 ? (
-                <div className="text-xs text-[#8e8e8e] text-center">
-                  Đã tải toàn bộ {crops.length} / {totalCount} cây trồng
-                </div>
-              ) : null}
+            <div ref={sentinelRef} className="py-6 text-xs text-muted-foreground text-center">
+              {loadingMore ? 'Đang tải thêm cây trồng...' : error && crops.length > 0 ? <button type="button" onClick={() => setRetry(v => v + 1)} className="underline cursor-pointer">Tải lại dữ liệu</button> : hasMore && !loadingInitial ? <button type="button" onClick={loadMore} className={`rounded-lg px-4 py-2 border border-border hover:bg-muted cursor-pointer ${FOCUS}`}>Xem thêm cây trồng</button> : !hasMore && crops.length > 0 ? `Đã tải toàn bộ ${numberFormat.format(crops.length)} cây trồng` : null}
             </div>
           </main>
         </div>
       </div>
-
       <HelpModal />
       <AuthModal />
-
-      {/* Crop Pathology Profile Detail Modal */}
-      {selectedCrop && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150"
-          onClick={() => setSelectedCrop(null)}
-        >
-          <div
-            className="w-full max-w-3xl max-h-[90vh] bg-white dark:bg-[#1a1a1a] border border-[#e5e5e5] dark:border-[#333] rounded-3xl shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-150"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Modal Header: Clean, only close button ✕ */}
-            <div className="p-5 sm:p-6 border-b border-[#e5e5e5] dark:border-[#262626] flex items-center justify-between gap-4 shrink-0">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2.5">
-                  <h2 className="text-xl sm:text-2xl font-bold text-[#0d0d0d] dark:text-white truncate">
-                    {selectedCrop.name_vi}
-                  </h2>
-                  <span className="text-xs px-2 py-0.5 rounded-md bg-[#f4f4f4] dark:bg-[#282828] border border-[#e5e5e5] dark:border-[#383838] font-mono text-[#737373] dark:text-[#a3a3a3] shrink-0">
-                    {selectedCrop.id}
-                  </span>
-                </div>
-                <p className="text-xs sm:text-sm italic font-serif text-[#737373] dark:text-[#a3a3a3] mt-0.5 truncate">
-                  {selectedCrop.scientific_name}
-                </p>
-              </div>
-
-              {/* ONLY close button ✕ */}
-              <button
-                type="button"
-                onClick={() => setSelectedCrop(null)}
-                className="p-2 rounded-full hover:bg-[#f0f0f0] dark:hover:bg-[#2b2b2b] text-[#737373] hover:text-[#0d0d0d] dark:text-[#a3a3a3] dark:hover:text-white transition-colors cursor-pointer shrink-0"
-                title="Đóng"
-              >
-                <X className="w-5 h-5" strokeWidth={1.5} />
-              </button>
-            </div>
-
-            {/* Modal Body */}
-            <div className="p-5 sm:p-6 overflow-y-auto space-y-6 flex-1 text-sm no-scrollbar">
-              {/* Ecology & Geography */}
-              <div className="p-4 rounded-2xl bg-[#f9f9f9] dark:bg-[#212121] border border-[#e5e5e5] dark:border-[#2a2a2a] space-y-2">
-                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#737373] dark:text-[#8e8e8e]">
-                  <Leaf className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                  <span>Đặc tính nông học & Địa bàn</span>
-                </div>
-                <p className="text-xs text-[#525252] dark:text-[#cccccc] leading-relaxed">
-                  {selectedCrop.dac_tinh_sinh_thai}
-                </p>
-                <div className="pt-1 flex items-center gap-1.5 text-xs text-[#737373] dark:text-[#a3a3a3]">
-                  <MapPin className="w-3 h-3 text-red-500 shrink-0" />
-                  <span>
-                    {Array.isArray(selectedCrop.dia_ban_pho_bien)
-                      ? selectedCrop.dia_ban_pho_bien.join(', ')
-                      : selectedCrop.dia_ban_pho_bien}
-                  </span>
-                </div>
-              </div>
-
-              {/* Pathology Spectrum */}
-              {Array.isArray(selectedCrop.danh_sach_benh) &&
-                selectedCrop.danh_sach_benh.length > 0 && (
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h3 className="font-bold text-sm text-[#0d0d0d] dark:text-white flex items-center gap-2">
-                        <Activity className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                        <span>Hồ sơ bệnh học ({selectedCrop.danh_sach_benh.length} bệnh)</span>
-                      </h3>
-                    </div>
-
-                    {/* Disease Tabs */}
-                    <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
-                      {selectedCrop.danh_sach_benh.map((d, dIdx) => (
-                        <button
-                          key={dIdx}
-                          type="button"
-                          onClick={() => setActiveDiseaseTab(dIdx)}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap transition-all cursor-pointer ${
-                            activeDiseaseTab === dIdx
-                              ? 'bg-[#0d0d0d] text-white dark:bg-white dark:text-black shadow-xs font-semibold'
-                              : 'bg-[#f4f4f4] hover:bg-[#eaeaea] text-[#525252] dark:bg-[#242424] dark:hover:bg-[#2e2e2e] dark:text-[#a3a3a3]'
-                          }`}
-                        >
-                          {d.ten_benh}
-                        </button>
-                      ))}
-                    </div>
-
-                    {/* Active Disease Details */}
-                    {selectedCrop.danh_sach_benh[activeDiseaseTab] && (
-                      <div className="p-4 sm:p-5 rounded-2xl bg-[#f9f9f9] dark:bg-[#212121] border border-[#e5e5e5] dark:border-[#2a2a2a] space-y-4">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <h4 className="font-bold text-base text-[#0d0d0d] dark:text-white">
-                              {selectedCrop.danh_sach_benh[activeDiseaseTab].ten_benh}
-                            </h4>
-                            <p className="text-xs text-[#737373] dark:text-[#a3a3a3] mt-0.5">
-                              Tác nhân:{' '}
-                              {typeof selectedCrop.danh_sach_benh[activeDiseaseTab].tac_nhan === 'object'
-                                ? `${selectedCrop.danh_sach_benh[activeDiseaseTab].tac_nhan.loai} (${selectedCrop.danh_sach_benh[activeDiseaseTab].tac_nhan.ten_khoa_hoc})`
-                                : selectedCrop.danh_sach_benh[activeDiseaseTab].tac_nhan}
-                            </p>
-                          </div>
-                          {renderDangerBadge(
-                            selectedCrop.danh_sach_benh[activeDiseaseTab].muc_do_nguy_hiem || ''
-                          )}
-                        </div>
-
-                        {/* Symptoms */}
-                        <div className="space-y-1.5">
-                          <div className="text-xs font-semibold text-[#0d0d0d] dark:text-white">
-                            Triệu chứng điển hình:
-                          </div>
-                          <ul className="list-disc list-inside space-y-1 text-xs text-[#525252] dark:text-[#cccccc] leading-relaxed">
-                            {Array.isArray(
-                              selectedCrop.danh_sach_benh[activeDiseaseTab].trieu_chung_dien_hinh
-                            ) ? (
-                              selectedCrop.danh_sach_benh[
-                                activeDiseaseTab
-                              ].trieu_chung_dien_hinh.map((s, sIdx) => (
-                                <li key={sIdx}>{s}</li>
-                              ))
-                            ) : (
-                              <li>
-                                {selectedCrop.danh_sach_benh[activeDiseaseTab].trieu_chung_dien_hinh}
-                              </li>
-                            )}
-                          </ul>
-                        </div>
-
-                        {/* Differential Diagnosis */}
-                        {selectedCrop.danh_sach_benh[activeDiseaseTab].phan_biet_chan_doan_kep && (
-                          <div className="p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/60 dark:border-amber-900/40 text-xs text-amber-900 dark:text-amber-200 space-y-1">
-                            <div className="font-semibold flex items-center gap-1.5">
-                              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                              <span>Phân biệt chẩn đoán kép lâm sàng:</span>
-                            </div>
-                            <p className="leading-relaxed">
-                              {selectedCrop.danh_sach_benh[activeDiseaseTab].phan_biet_chan_doan_kep}
-                            </p>
-                          </div>
-                        )}
-
-                        {/* Field Test */}
-                        {selectedCrop.danh_sach_benh[activeDiseaseTab].kiem_tra_thuc_dia && (
-                          <div className="p-3 rounded-xl bg-blue-50/70 dark:bg-blue-950/20 border border-blue-200/60 dark:border-blue-900/40 text-xs text-blue-900 dark:text-blue-200 space-y-1">
-                            <div className="font-semibold flex items-center gap-1.5">
-                              <Activity className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                              <span>Thao tác kiểm tra thực địa:</span>
-                            </div>
-                            <p className="leading-relaxed">
-                              {selectedCrop.danh_sach_benh[activeDiseaseTab].kiem_tra_thuc_dia}
-                            </p>
-                          </div>
-                        )}
-
-                        {/* VietGAP Protocol */}
-                        {selectedCrop.danh_sach_benh[activeDiseaseTab].phac_do_vietgap && (
-                          <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200/60 dark:border-emerald-900/40 text-xs text-emerald-900 dark:text-emerald-200 space-y-2">
-                            <div className="font-semibold flex items-center gap-1.5 text-emerald-800 dark:text-emerald-300">
-                              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                              <span>Phác đồ điều trị sinh học chuẩn VietGAP:</span>
-                            </div>
-                            <div className="space-y-1 pl-1 leading-relaxed">
-                              {selectedCrop.danh_sach_benh[activeDiseaseTab].phac_do_vietgap.canh_tac && (
-                                <p>
-                                  <strong>• Canh tác:</strong>{' '}
-                                  {selectedCrop.danh_sach_benh[activeDiseaseTab].phac_do_vietgap.canh_tac}
-                                </p>
-                              )}
-                              {selectedCrop.danh_sach_benh[activeDiseaseTab].phac_do_vietgap.sinh_hoc && (
-                                <p>
-                                  <strong>• Sinh học:</strong>{' '}
-                                  {selectedCrop.danh_sach_benh[activeDiseaseTab].phac_do_vietgap.sinh_hoc}
-                                </p>
-                              )}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-            </div>
-          </div>
-        </div>
-      )}
+      {selectedCrop && <CropDetail key={selectedCrop.id} crop={selectedCrop} onClose={() => setSelectedCrop(null)} />}
     </div>
   );
 }
 
 export default function CropsPage() {
-  return (
-    <ChatProvider>
-      <CropsEncyclopediaView />
-    </ChatProvider>
-  );
+  return <ChatProvider><CropsEncyclopediaView /></ChatProvider>;
 }
