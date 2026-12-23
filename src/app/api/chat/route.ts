@@ -27,7 +27,7 @@ const AI_GATEWAY_KEY =
   process.env.AI_GATEWAY_KEY ||
   process.env.NINEROUTER_API_KEY ||
   '';
-const LOCKED_MODEL = 'ag/gemini-3.8-flash-high';
+const LOCKED_MODEL = process.env.DEFAULT_MODEL || 'ag/gemini-4-hydrogen-high';
 
 // Definition of In-Context Pathology Database Search Tool
 const SEARCH_CROP_DATABASE_TOOL = {

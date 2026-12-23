@@ -310,8 +310,8 @@ export default function SettingsModal() {
                   <div className="space-y-2.5">
                     {[
                       {
-                        id: 'ag/gemini-3.8-flash-high',
-                        name: 'ag/gemini-3.8-flash-high (Mặc định)',
+                        id: 'ag/gemini-4-hydrogen-high',
+                        name: 'ag/gemini-4-hydrogen-high (Mặc định)',
                         badge: 'Khuyên dùng',
                         desc: 'Suy luận bệnh học chuyên sâu, hỗ trợ chuỗi tư duy reasoning_content và phác đồ điều trị đa giai đoạn.',
                       },
@@ -524,7 +524,7 @@ export default function SettingsModal() {
                     <span className="text-[#5d5d5d] dark:text-[#8e8e8e]">Mô hình AI chuyên sâu:</span>
                     <span className="font-mono text-[#0d0d0d] dark:text-white flex items-center gap-1">
                       <Sparkles className="w-3.5 h-3.5" strokeWidth={1.5} />
-                      ag/gemini-3.8-flash-high (AI Gateway)
+                      ag/gemini-4-hydrogen-high (AI Gateway)
                     </span>
                   </div>
                   <div className="flex justify-between py-2 border-b border-[#e5e5e5] dark:border-[#2a2a2a]">

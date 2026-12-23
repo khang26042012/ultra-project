@@ -3,12 +3,11 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { Conversation, Message, ModelOption, ThemeMode, User, SearchSource, FontSizeOption, ChatContextType } from '@/types/chat';
 import { getInitials, generateId, safeSetLocalStorage } from '@/lib/utils';
-import { supabase } from '@/lib/supabase';
 
 export const AVAILABLE_MODELS: ModelOption[] = [
   {
-    id: 'ag/gemini-3.8-flash-high',
-    name: 'Gemini 3.8 Flash High',
+    id: 'ag/gemini-4-hydrogen-high',
+    name: 'Gemini 4 Hydrogen High',
     description: 'Mô hình suy luận lâm sàng chuyên sâu, bóc tách ca bệnh kép và tra cứu Web thời gian thực',
     badge: 'Khuyên dùng',
     isDefault: true,
@@ -29,7 +28,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [conversations, setConversations] = useState<Conversation[]>(INITIAL_CONVERSATIONS);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
-  const [selectedModel, setSelectedModel] = useState<string>('ag/gemini-3.8-flash-high');
+  const [selectedModel, setSelectedModel] = useState<string>('ag/gemini-4-hydrogen-high');
   const [theme, setThemeState] = useState<ThemeMode>('light');
   const [fontSize, setFontSizeState] = useState<FontSizeOption>('medium');
   const [isWebSearchEnabled, setIsWebSearchEnabledState] = useState<boolean>(true);
@@ -47,6 +46,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const isSendingRef = useRef<boolean>(false);
   const conversationsRef = useRef<Conversation[]>(conversations);
   conversationsRef.current = conversations;
+  const isHydratedRef = useRef<boolean>(false);
+  const hydratedUserIdRef = useRef<string | null>(null);
 
   // Safe client-only read for custom avatar to prevent Hydration Mismatch
   useEffect(() => {
@@ -56,68 +57,109 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Helper to resolve user-scoped storage key
+  // Helper to resolve user-scoped storage keys
   const getChatStorageKey = useCallback((userId?: string) => {
     return `agrivision_chats_${userId || 'guest'}`;
   }, []);
 
-  // Supabase Sync Helpers
-  const syncProfileToSupabase = useCallback(async (user: User) => {
+  const getActiveConvStorageKey = useCallback((userId?: string) => {
+    return `agrivision_active_conv_${userId || 'guest'}`;
+  }, []);
+
+  const persistActiveConversationId = useCallback(
+    (convId: string | null, userId?: string) => {
+      if (typeof window === 'undefined') return;
+      try {
+        const key = getActiveConvStorageKey(userId);
+        if (convId) {
+          localStorage.setItem(key, convId);
+        } else {
+          localStorage.removeItem(key);
+        }
+      } catch {
+        // ignore
+      }
+    },
+    [getActiveConvStorageKey]
+  );
+
+  // Cloudflare D1 Sync Helpers
+  const syncProfileToD1 = useCallback(async (user: User) => {
     try {
-      await supabase.from('profiles').upsert(
-        {
+      await fetch('/api/db/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'upsertProfile',
           id: user.id,
           email: user.email.toLowerCase().trim(),
           name: user.name,
-          password_hash: user.passwordHash,
+          passwordHash: user.passwordHash,
           avatar_url: user.avatar_url || null,
           role: 'farmer',
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'email' }
-      );
+        }),
+      });
     } catch (err) {
-      console.warn('Supabase profile sync error:', err);
+      console.warn('D1 profile sync error:', err);
     }
   }, []);
 
-  const syncConversationToSupabase = useCallback(async (conv: Conversation, userId?: string) => {
-    if (!userId) return;
-    try {
-      await supabase.from('conversations').upsert({
-        id: conv.id,
-        user_id: userId,
-        title: conv.title,
-        model: selectedModel,
-        updated_at: new Date().toISOString(),
-      });
-    } catch (err) {
-      console.warn('Supabase conversation sync error:', err);
-    }
-  }, [selectedModel]);
+  const syncConversationToD1 = useCallback(
+    async (conv: Conversation, userId?: string, messages?: Message[]) => {
+      if (!userId) return;
+      try {
+        await fetch('/api/db/conversations', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: conv.id,
+            userId,
+            title: conv.title,
+            model: selectedModel,
+            isPinned: Boolean(conv.isPinned),
+            group: conv.group || 'Today',
+            updatedAt: conv.updatedAt || new Date().toISOString(),
+            messages,
+          }),
+        });
+      } catch (err) {
+        console.warn('D1 conversation sync error:', err);
+      }
+    },
+    [selectedModel]
+  );
 
-  const syncMessageToSupabase = useCallback(async (convId: string, msg: Message) => {
+  const syncMessageToD1 = useCallback(async (convId: string, msg: Message) => {
     try {
-      await supabase.from('messages').upsert({
-        id: msg.id,
-        conversation_id: convId,
-        role: msg.role,
-        content: msg.content,
-        image_url: msg.imageUrl || msg.annotatedImageUrl || null,
-        thought: msg.thought || null,
-        sources: msg.sources ? JSON.parse(JSON.stringify(msg.sources)) : null,
-        timestamp: msg.timestamp,
+      await fetch('/api/db/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          conversationId: convId,
+          message: {
+            id: msg.id,
+            role: msg.role,
+            content: msg.content,
+            imageUrl: msg.imageUrl,
+            annotatedImageUrl: msg.annotatedImageUrl,
+            thought: msg.thought,
+            sources: msg.sources,
+            timestamp: msg.timestamp,
+          },
+        }),
       });
     } catch (err) {
-      console.warn('Supabase message sync error:', err);
+      console.warn('D1 message sync error:', err);
     }
   }, []);
 
-  const deleteConversationFromSupabase = useCallback(async (convId: string) => {
+  const deleteConversationFromD1 = useCallback(async (convId: string) => {
     try {
-      await supabase.from('conversations').delete().eq('id', convId);
+      await fetch(`/api/db/conversations?id=${encodeURIComponent(convId)}`, {
+        method: 'DELETE',
+      });
     } catch (err) {
-      console.warn('Supabase delete conversation error:', err);
+      console.warn('D1 delete conversation error:', err);
     }
   }, []);
 
@@ -134,82 +176,126 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     }));
   };
 
-  // Load conversations for user: Supabase Cloud -> fallback localStorage
-  const loadConversationsForUser = useCallback(async (userId?: string) => {
-    const key = getChatStorageKey(userId);
-    let loaded: Conversation[] = [];
+  // Merge remote D1 conversations with local-only / newer local conversations
+  const mergeConversations = (remote: Conversation[], local: Conversation[]): Conversation[] => {
+    const map = new Map<string, Conversation>();
+    for (const conv of remote) {
+      map.set(conv.id, conv);
+    }
 
-    // 1. Try Supabase Cloud DB first if logged in
-    if (userId) {
+    for (const localConv of local) {
+      const existing = map.get(localConv.id);
+      if (!existing) {
+        map.set(localConv.id, localConv);
+        continue;
+      }
+
+      const msgMap = new Map<string, Message>();
+      for (const m of existing.messages || []) {
+        msgMap.set(m.id, m);
+      }
+      for (const m of localConv.messages || []) {
+        const prevMsg = msgMap.get(m.id);
+        if (!prevMsg || (!prevMsg.content && m.content)) {
+          msgMap.set(m.id, m);
+        }
+      }
+
+      const remoteTime = Date.parse(existing.updatedAt || '') || 0;
+      const localTime = Date.parse(localConv.updatedAt || '') || 0;
+      const useLocalMeta = localTime > remoteTime;
+
+      map.set(localConv.id, {
+        ...existing,
+        title: useLocalMeta ? localConv.title : existing.title,
+        isPinned: useLocalMeta ? Boolean(localConv.isPinned) : Boolean(existing.isPinned),
+        group: useLocalMeta ? localConv.group : existing.group,
+        updatedAt: useLocalMeta ? localConv.updatedAt : existing.updatedAt,
+        messages: Array.from(msgMap.values()),
+      });
+    }
+
+    return Array.from(map.values()).sort((a, b) => {
+      const ta = Date.parse(a.updatedAt || '') || 0;
+      const tb = Date.parse(b.updatedAt || '') || 0;
+      return tb - ta;
+    });
+  };
+
+  // Load conversations for user: merge Cloudflare D1 + localStorage
+  const loadConversationsForUser = useCallback(
+    async (userId?: string) => {
+      isHydratedRef.current = false;
+      setIsHydrated(false);
+
+      const key = getChatStorageKey(userId);
+      let localConvs: Conversation[] = [];
       try {
-        const { data: convData, error: convError } = await supabase
-          .from('conversations')
-          .select('*')
-          .eq('user_id', userId)
-          .order('updated_at', { ascending: false });
+        const local = localStorage.getItem(key);
+        if (local) {
+          const parsed = JSON.parse(local);
+          if (Array.isArray(parsed)) {
+            localConvs = parsed;
+          }
+        }
+      } catch {
+        // ignore
+      }
 
-        if (!convError && Array.isArray(convData) && convData.length > 0) {
-          const convIds = convData.map((c) => c.id);
-          const { data: msgData, error: msgError } = await supabase
-            .from('messages')
-            .select('*')
-            .in('conversation_id', convIds)
-            .order('timestamp', { ascending: true });
-
-          const messagesByConv: Record<string, Message[]> = {};
-          if (!msgError && Array.isArray(msgData)) {
-            for (const m of msgData) {
-              if (!messagesByConv[m.conversation_id]) {
-                messagesByConv[m.conversation_id] = [];
-              }
-              messagesByConv[m.conversation_id].push({
-                id: m.id,
-                role: m.role,
-                content: m.content || '',
-                imageUrl: m.role === 'user' ? (m.image_url || undefined) : undefined,
-                annotatedImageUrl: m.role === 'assistant' ? (m.image_url || undefined) : undefined,
-                thought: m.thought || undefined,
-                sources: m.sources || undefined,
-                timestamp: m.timestamp || new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-                isStreaming: false,
-                isThinking: false,
-              });
+      let remoteConvs: Conversation[] = [];
+      if (userId) {
+        try {
+          const res = await fetch(
+            `/api/db/conversations?userId=${encodeURIComponent(userId)}`,
+            { cache: 'no-store' }
+          );
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data?.conversations)) {
+              remoteConvs = data.conversations;
             }
           }
-
-          loaded = convData.map((c) => ({
-            id: c.id,
-            title: c.title,
-            group: 'Today',
-            updatedAt: c.updated_at,
-            messages: messagesByConv[c.id] || [],
-          }));
-
-          const sanitized = sanitizeLoadedConversations(loaded);
-          safeSetLocalStorage(key, sanitized);
-          setConversations(sanitized);
-          setIsHydrated(true);
-          return;
+        } catch (d1Err) {
+          console.warn('D1 load fallback to local:', d1Err);
         }
-      } catch (sbErr) {
-        console.warn('Supabase load fallback to local:', sbErr);
       }
-    }
 
-    // 2. Fallback to LocalStorage
-    try {
-      const local = localStorage.getItem(key);
-      if (local) {
-        loaded = JSON.parse(local);
+      const merged = sanitizeLoadedConversations(
+        userId ? mergeConversations(remoteConvs, localConvs) : localConvs
+      );
+
+      // Background-sync any local-only conversations up to D1
+      if (userId && localConvs.length > 0) {
+        const remoteIds = new Set(remoteConvs.map((c) => c.id));
+        for (const localConv of localConvs) {
+          if (!remoteIds.has(localConv.id)) {
+            syncConversationToD1(localConv, userId, localConv.messages);
+          }
+        }
       }
-    } catch {
-      // ignore
-    }
 
-    const sanitized = sanitizeLoadedConversations(loaded);
-    setConversations(sanitized);
-    setIsHydrated(true);
-  }, [getChatStorageKey]);
+      safeSetLocalStorage(key, merged);
+      conversationsRef.current = merged;
+      setConversations(merged);
+
+      // Restore activeConversationId if it exists in loaded conversations
+      let restoredActiveId: string | null = null;
+      try {
+        const savedActiveId = localStorage.getItem(getActiveConvStorageKey(userId));
+        if (savedActiveId && merged.some((c) => c.id === savedActiveId)) {
+          restoredActiveId = savedActiveId;
+        }
+      } catch {
+        // ignore
+      }
+      setActiveConversationId(restoredActiveId);
+
+      hydratedUserIdRef.current = userId || 'guest';
+      isHydratedRef.current = true;
+      setIsHydrated(true);
+    },
+    [getChatStorageKey, getActiveConvStorageKey, syncConversationToD1]
+  );
 
   // Apply theme class to HTML element with persistence
   const setTheme = (newTheme: ThemeMode) => {
@@ -339,15 +425,31 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('storage', handleStorage);
   }, [currentUser?.id, getChatStorageKey]);
 
-  // Persist conversations to localStorage cleanly via queueMicrotask
+  // Persist conversations to localStorage via effect (guarded by isHydrated + matching user)
+  useEffect(() => {
+    if (!isHydrated) return;
+    const activeUserKey = currentUser?.id || 'guest';
+    if (hydratedUserIdRef.current !== activeUserKey) return;
+    safeSetLocalStorage(getChatStorageKey(currentUser?.id), conversations);
+  }, [conversations, isHydrated, currentUser?.id, getChatStorageKey]);
+
+  // Persist activeConversationId to localStorage via effect (guarded by isHydrated + matching user)
+  useEffect(() => {
+    if (!isHydrated) return;
+    const activeUserKey = currentUser?.id || 'guest';
+    if (hydratedUserIdRef.current !== activeUserKey) return;
+    persistActiveConversationId(activeConversationId, currentUser?.id);
+  }, [activeConversationId, isHydrated, currentUser?.id, persistActiveConversationId]);
+
+  // Persist conversations synchronously when hydrated
   const updateAndPersistConversations = useCallback(
     (updater: (prev: Conversation[]) => Conversation[]) => {
       setConversations((prev) => {
         const updated = updater(prev);
-        queueMicrotask(() => {
-          const key = getChatStorageKey(currentUser?.id);
-          safeSetLocalStorage(key, updated);
-        });
+        conversationsRef.current = updated;
+        if (isHydratedRef.current && hydratedUserIdRef.current === (currentUser?.id || 'guest')) {
+          safeSetLocalStorage(getChatStorageKey(currentUser?.id), updated);
+        }
         return updated;
       });
     },
@@ -359,102 +461,85 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     try {
       const cleanEmail = email.toLowerCase().trim();
       const cleanPass = password.trim();
+      const newUserId = generateId('user');
 
-      // 1. Kiểm tra tài khoản đã tồn tại trên Supabase chưa
-      const { data: existingUser } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('email', cleanEmail)
-        .maybeSingle();
+      const res = await fetch('/api/db/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'register',
+          id: newUserId,
+          name: name.trim(),
+          email: cleanEmail,
+          password: cleanPass,
+        }),
+      });
 
-      if (existingUser) {
-        // Nếu tài khoản cũ bị null password_hash, tự động kích hoạt mật khẩu mới và đăng nhập
-        if (!existingUser.password_hash) {
-          await supabase
-            .from('profiles')
-            .update({
-              name: name.trim(),
-              password_hash: cleanPass,
-              updated_at: new Date().toISOString(),
-            })
-            .eq('id', existingUser.id);
+      const data = await res.json();
 
-          const healedUser: User = {
-            id: existingUser.id,
-            name: name.trim(),
-            email: cleanEmail,
-            passwordHash: cleanPass,
-            createdAt: existingUser.created_at || new Date().toISOString(),
-          };
-
-          localStorage.setItem('agrivision_current_user', JSON.stringify(healedUser));
-          setCurrentUser(healedUser);
-          await loadConversationsForUser(healedUser.id);
-          return { success: true };
-        }
-
+      if (!res.ok) {
         return {
           success: false,
-          error: 'Email này đã tồn tại. Vui lòng chuyển sang tab Đăng nhập để vào tài khoản.',
+          error: data?.error || `Lỗi kết nối máy chủ (${res.status})`,
         };
       }
 
-      // 2. Tạo ID user mới an toàn
-      const newUserId = generateId('user');
-      const newUser: User = {
-        id: newUserId,
-        name: name.trim(),
-        email: cleanEmail,
-        passwordHash: cleanPass,
-        createdAt: new Date().toISOString(),
-      };
+      const registeredUser: User = data.user;
 
-      // 3. Ghi vào Supabase bắt xung đột theo EMAIL (onConflict: 'email')
-      const { error: insertError } = await supabase.from('profiles').upsert(
-        {
-          id: newUserId,
-          email: cleanEmail,
-          name: name.trim(),
-          password_hash: cleanPass,
-          role: 'farmer',
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'email' }
-      );
-
-      if (insertError) {
-        console.error('Lỗi insert Supabase:', insertError);
-        return { success: false, error: `Lỗi kết nối máy chủ: ${insertError.message}` };
+      if (data.healed) {
+        localStorage.setItem('agrivision_current_user', JSON.stringify(registeredUser));
+        setCurrentUser(registeredUser);
+        await loadConversationsForUser(registeredUser.id);
+        return { success: true };
       }
 
-      // 4. Lưu bản sao vào localStorage để hoạt động tức thì
+      // Lưu bản sao vào localStorage để hoạt động tức thì
       let users: User[] = [];
       try {
         const localUsers = localStorage.getItem('agrivision_users');
         if (localUsers) users = JSON.parse(localUsers);
       } catch {}
       users = users.filter((u) => u.email.toLowerCase() !== cleanEmail);
-      users.push(newUser);
+      users.push(registeredUser);
       localStorage.setItem('agrivision_users', JSON.stringify(users));
-      localStorage.setItem('agrivision_current_user', JSON.stringify(newUser));
+      localStorage.setItem('agrivision_current_user', JSON.stringify(registeredUser));
 
-      setCurrentUser(newUser);
-
-      // 5. Di chuyển các đoạn chat khách (guest) sang tài khoản mới và dọn dẹp
+      // Di chuyển các đoạn chat khách (guest) sang tài khoản mới và đồng bộ cả conversations + messages lên D1
       const guestKey = getChatStorageKey();
       const guestChats = localStorage.getItem(guestKey);
+      const guestActiveId = localStorage.getItem(getActiveConvStorageKey());
+
+      setCurrentUser(registeredUser);
+
       if (guestChats) {
         try {
           const parsed: Conversation[] = JSON.parse(guestChats);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            safeSetLocalStorage(getChatStorageKey(newUser.id), parsed);
-            setConversations(parsed);
-            for (const conv of parsed) {
-              syncConversationToSupabase(conv, newUser.id);
+            const sanitized = sanitizeLoadedConversations(parsed);
+            safeSetLocalStorage(getChatStorageKey(registeredUser.id), sanitized);
+            conversationsRef.current = sanitized;
+            setConversations(sanitized);
+
+            if (guestActiveId && sanitized.some((c) => c.id === guestActiveId)) {
+              setActiveConversationId(guestActiveId);
+              persistActiveConversationId(guestActiveId, registeredUser.id);
+            }
+
+            hydratedUserIdRef.current = registeredUser.id;
+            isHydratedRef.current = true;
+            setIsHydrated(true);
+
+            for (const conv of sanitized) {
+              await syncConversationToD1(conv, registeredUser.id, conv.messages);
             }
           }
           localStorage.removeItem(guestKey);
+          localStorage.removeItem(getActiveConvStorageKey());
         } catch {}
+      } else {
+        hydratedUserIdRef.current = registeredUser.id;
+        isHydratedRef.current = true;
+        setIsHydrated(true);
       }
 
       return { success: true };
@@ -469,57 +554,50 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       const cleanEmail = email.toLowerCase().trim();
       const cleanPass = password.trim();
 
-      // 1. Truy vấn trực tiếp tài khoản từ Supabase Cloud Database
-      const { data: dbUser, error: dbError } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('email', cleanEmail)
-        .maybeSingle();
+      // 1. Truy vấn trực tiếp tài khoản từ Cloudflare D1
+      let notFound = false;
+      try {
+        const res = await fetch('/api/db/auth', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'login',
+            email: cleanEmail,
+            password: cleanPass,
+          }),
+        });
+        const data = await res.json();
 
-      if (dbError) {
-        console.warn('Supabase query error in login:', dbError);
-      }
+        if (res.ok && data?.user) {
+          const loggedUser: User = data.user;
 
-      if (dbUser) {
-        // Tự động chữa lành nếu tài khoản cũ chưa có password_hash
-        if (!dbUser.password_hash) {
-          await supabase
-            .from('profiles')
-            .update({ password_hash: cleanPass })
-            .eq('id', dbUser.id);
-          dbUser.password_hash = cleanPass;
+          // Lưu session vào localStorage
+          localStorage.setItem('agrivision_current_user', JSON.stringify(loggedUser));
+          isHydratedRef.current = false;
+          setIsHydrated(false);
+          setCurrentUser(loggedUser);
+
+          // Đồng bộ danh sách users cục bộ
+          try {
+            let users: User[] = [];
+            const localUsers = localStorage.getItem('agrivision_users');
+            if (localUsers) users = JSON.parse(localUsers);
+            users = users.filter((u) => u.email.toLowerCase() !== cleanEmail);
+            users.push(loggedUser);
+            localStorage.setItem('agrivision_users', JSON.stringify(users));
+          } catch {}
+
+          // Tải toàn bộ danh sách hội thoại từ Cloud về (merge với local)
+          await loadConversationsForUser(loggedUser.id);
+          return { success: true };
         }
 
-        if (dbUser.password_hash !== cleanPass) {
-          return { success: false, error: 'Mật khẩu không chính xác' };
+        if (res.status === 401) {
+          return { success: false, error: data?.error || 'Mật khẩu không chính xác' };
         }
-
-        const loggedUser: User = {
-          id: dbUser.id,
-          name: dbUser.name || 'Người dùng',
-          email: dbUser.email,
-          passwordHash: dbUser.password_hash,
-          createdAt: dbUser.created_at || new Date().toISOString(),
-          avatar_url: dbUser.avatar_url || undefined,
-        };
-
-        // Lưu session vào localStorage
-        localStorage.setItem('agrivision_current_user', JSON.stringify(loggedUser));
-        setCurrentUser(loggedUser);
-
-        // Đồng bộ danh sách users cục bộ
-        try {
-          let users: User[] = [];
-          const localUsers = localStorage.getItem('agrivision_users');
-          if (localUsers) users = JSON.parse(localUsers);
-          users = users.filter((u) => u.email.toLowerCase() !== cleanEmail);
-          users.push(loggedUser);
-          localStorage.setItem('agrivision_users', JSON.stringify(users));
-        } catch {}
-
-        // Tải toàn bộ danh sách hội thoại từ Cloud về
-        await loadConversationsForUser(loggedUser.id);
-        return { success: true };
+        notFound = Boolean(data?.notFound) || res.status === 404;
+      } catch (d1Err) {
+        console.warn('D1 login query error, checking local fallback:', d1Err);
       }
 
       // 2. Dự phòng: Nếu mất mạng hoặc chưa kịp lên DB, kiểm tra localStorage
@@ -534,14 +612,19 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       );
 
       if (localMatch) {
-        syncProfileToSupabase(localMatch);
+        syncProfileToD1(localMatch);
         localStorage.setItem('agrivision_current_user', JSON.stringify(localMatch));
+        isHydratedRef.current = false;
+        setIsHydrated(false);
         setCurrentUser(localMatch);
         await loadConversationsForUser(localMatch.id);
         return { success: true };
       }
 
-      return { success: false, error: 'Email hoặc mật khẩu không chính xác' };
+      return {
+        success: false,
+        error: notFound ? 'Email hoặc mật khẩu không chính xác' : 'Email hoặc mật khẩu không chính xác',
+      };
     } catch (err: unknown) {
       return { success: false, error: (err as Error)?.message || 'Lỗi đăng nhập' };
     }
@@ -550,7 +633,10 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   // Authentication: Logout
   const logout = () => {
     stopStreaming();
+    isHydratedRef.current = false;
+    setIsHydrated(false);
     setCurrentUser(null);
+    setActiveConversationId(null);
     try {
       localStorage.removeItem('agrivision_current_user');
     } catch {
@@ -563,10 +649,13 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const clearChatHistory = () => {
     stopStreaming();
     if (currentUser?.id) {
-      supabase.from('conversations').delete().eq('user_id', currentUser.id).then();
+      fetch(`/api/db/conversations?userId=${encodeURIComponent(currentUser.id)}`, {
+        method: 'DELETE',
+      }).catch((err) => console.warn('D1 clear chat history error:', err));
     }
     updateAndPersistConversations(() => []);
     setActiveConversationId(null);
+    persistActiveConversationId(null, currentUser?.id);
   };
 
   // Export JSON Backup
@@ -609,19 +698,22 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const createNewChat = () => {
     stopStreaming();
     setActiveConversationId(null);
+    persistActiveConversationId(null, currentUser?.id);
   };
 
   const selectConversation = (id: string) => {
     stopStreaming();
     setActiveConversationId(id);
+    persistActiveConversationId(id, currentUser?.id);
   };
 
   const deleteConversation = (id: string) => {
     stopStreaming();
-    deleteConversationFromSupabase(id);
+    deleteConversationFromD1(id);
     updateAndPersistConversations((prev) => prev.filter((c) => c.id !== id));
     if (activeConversationId === id) {
       setActiveConversationId(null);
+      persistActiveConversationId(null, currentUser?.id);
     }
   };
 
@@ -629,8 +721,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     updateAndPersistConversations((prev) =>
       prev.map((c) => {
         if (c.id === id) {
-          const updated = { ...c, title: newTitle };
-          syncConversationToSupabase(updated, currentUser?.id);
+          const updated = { ...c, title: newTitle, updatedAt: new Date().toISOString() };
+          syncConversationToD1(updated, currentUser?.id);
           return updated;
         }
         return c;
@@ -642,8 +734,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     updateAndPersistConversations((prev) =>
       prev.map((c) => {
         if (c.id === id) {
-          const updated = { ...c, isPinned: !c.isPinned };
-          syncConversationToSupabase(updated, currentUser?.id);
+          const updated = { ...c, isPinned: !c.isPinned, updatedAt: new Date().toISOString() };
+          syncConversationToD1(updated, currentUser?.id);
           return updated;
         }
         return c;
@@ -681,15 +773,17 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         id: targetConvId,
         title: newTitle,
         group: 'Today',
+        isPinned: false,
         updatedAt: new Date().toISOString(),
         messages: [userMessage],
       };
       updateAndPersistConversations((prev) => [newConv, ...prev]);
       setActiveConversationId(targetConvId);
+      persistActiveConversationId(targetConvId, currentUser?.id);
       currentMessages = [userMessage];
 
-      // Sync new conversation to Supabase
-      syncConversationToSupabase(newConv, currentUser?.id);
+      // Await conversation + initial user message upsert to D1
+      await syncConversationToD1(newConv, currentUser?.id, [userMessage]);
 
       // Fast titling trigger
       const convIdToName = targetConvId;
@@ -705,7 +799,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
               prev.map((c) => {
                 if (c.id === convIdToName) {
                   const updatedWithTitle = { ...c, title: data.title };
-                  syncConversationToSupabase(updatedWithTitle, currentUser?.id);
+                  syncConversationToD1(updatedWithTitle, currentUser?.id);
                   return updatedWithTitle;
                 }
                 return c;
@@ -716,21 +810,28 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         .catch((err) => console.warn('Fast titling trigger error:', err));
     } else {
       currentMessages = [...existingConv.messages, userMessage];
+      const nowIso = new Date().toISOString();
+      const updatedConv: Conversation = {
+        ...existingConv,
+        messages: currentMessages,
+        updatedAt: nowIso,
+      };
       updateAndPersistConversations((prev) =>
         prev.map((c) =>
           c.id === targetConvId
             ? {
                 ...c,
                 messages: [...c.messages, userMessage],
-                updatedAt: new Date().toISOString(),
+                updatedAt: nowIso,
               }
             : c
         )
       );
-    }
 
-    // Sync user message to Supabase
-    syncMessageToSupabase(targetConvId, userMessage);
+      // Await conversation upsert before/alongside user message upsert
+      await syncConversationToD1(updatedConv, currentUser?.id);
+      await syncMessageToD1(targetConvId, userMessage);
+    }
 
     // Set up placeholder for streaming response
     const aiMessageId = generateId('msg-ai');
@@ -798,7 +899,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: selectedModel || 'ag/gemini-3.8-flash-high',
+          model: selectedModel || 'ag/gemini-4-hydrogen-high',
           messages: apiMessages,
           webSearchEnabled: isWebSearchEnabled,
         }),
@@ -823,8 +924,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           if (!force && now - lastRenderTime < 45) return;
           lastRenderTime = now;
 
-          setConversations((prev) =>
-            prev.map((c) =>
+          setConversations((prev) => {
+            const updated = prev.map((c) =>
               c.id === targetConvId
                 ? {
                     ...c,
@@ -850,8 +951,17 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
                     ),
                   }
                 : c
-            )
-          );
+            );
+            conversationsRef.current = updated;
+            if (
+              force &&
+              isHydratedRef.current &&
+              hydratedUserIdRef.current === (currentUser?.id || 'guest')
+            ) {
+              safeSetLocalStorage(getChatStorageKey(currentUser?.id), updated);
+            }
+            return updated;
+          });
         };
 
         while (true) {
@@ -956,43 +1066,65 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           c.id === targetConvId
             ? {
                 ...c,
+                updatedAt: new Date().toISOString(),
                 messages: c.messages.map((m) => (m.id === aiMessageId ? finalAiMessage : m)),
               }
             : c
         )
       );
 
-      // Sync completed assistant message to Supabase
-      syncMessageToSupabase(targetConvId, finalAiMessage);
+      // Sync completed assistant message to D1
+      await syncMessageToD1(targetConvId, finalAiMessage);
     } catch (err: unknown) {
       if ((err as Error)?.name === 'AbortError') {
+        const abortedAiMessage: Message = {
+          id: aiMessageId,
+          role: 'assistant',
+          content: accumulatedContent || '*(Đã dừng phản hồi)*',
+          thought: accumulatedThought || undefined,
+          isStreaming: false,
+          isThinking: false,
+          annotatedImageUrl: currentAnnotatedImageUrl,
+          sources: currentSources.length > 0 ? currentSources : undefined,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        };
         // Preserving accumulated content on user cancellation
         updateAndPersistConversations((prev) =>
           prev.map((c) =>
             c.id === targetConvId
               ? {
                   ...c,
-                  messages: c.messages.map((m) =>
-                    m.id === aiMessageId
-                      ? {
-                          ...m,
-                          content: accumulatedContent || '*(Đã dừng phản hồi)*',
-                          thought: accumulatedThought || undefined,
-                          isStreaming: false,
-                          isThinking: false,
-                          annotatedImageUrl: currentAnnotatedImageUrl,
-                          sources: currentSources.length > 0 ? currentSources : undefined,
-                        }
-                      : m
-                  ),
+                  messages: c.messages.map((m) => (m.id === aiMessageId ? abortedAiMessage : m)),
                 }
               : c
           )
         );
+        syncMessageToD1(targetConvId, abortedAiMessage);
         return;
       }
       console.error('AgriVision Streaming Error:', err);
       const errorMessage = (err as Error)?.message || 'An unexpected error occurred';
+
+      const fallbackAiMessage: Message = {
+        id: aiMessageId,
+        role: 'assistant',
+        content:
+          accumulatedContent ||
+          (accumulatedThought
+            ? '⚠️ **Mạng bị gián đoạn khi đang suy nghĩ**: Do bạn vừa chuyển ứng dụng hoặc mạng bị ngắt quãng. Bạn vui lòng bấm nút tạo lại bên dưới để em chẩn đoán lại nghen! 🌿'
+            : `⚠️ **Mất kết nối mạng**: ${errorMessage}. Vui lòng kiểm tra lại kết nối và thử lại.`),
+        thought: accumulatedThought || undefined,
+        isStreaming: false,
+        isThinking: false,
+        thinkingSeconds:
+          thinkingSeconds ||
+          (accumulatedThought ? Math.max(1, Math.round((Date.now() - startTime) / 1000)) : undefined),
+        sources: currentSources.length > 0 ? currentSources : undefined,
+        annotatedImageUrl: currentAnnotatedImageUrl,
+        visionSegmenting: false,
+        searchingQuery: undefined,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      };
 
       // Resilient preservation: Never wipe out already streamed content, thoughts, or annotated image HUD
       updateAndPersistConversations((prev) =>
@@ -1000,32 +1132,14 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           c.id === targetConvId
             ? {
                 ...c,
-                messages: c.messages.map((m) =>
-                  m.id === aiMessageId
-                    ? {
-                        ...m,
-                        content:
-                          accumulatedContent ||
-                          (accumulatedThought
-                            ? '⚠️ **Mạng bị gián đoạn khi đang suy nghĩ**: Do bạn vừa chuyển ứng dụng hoặc mạng bị ngắt quãng. Bạn vui lòng bấm nút tạo lại bên dưới để em chẩn đoán lại nghen! 🌿'
-                            : `⚠️ **Mất kết nối mạng**: ${errorMessage}. Vui lòng kiểm tra lại kết nối và thử lại.`),
-                        thought: accumulatedThought || undefined,
-                        isStreaming: false,
-                        isThinking: false,
-                        thinkingSeconds:
-                          thinkingSeconds ||
-                          (accumulatedThought ? Math.max(1, Math.round((Date.now() - startTime) / 1000)) : undefined),
-                        sources: currentSources.length > 0 ? currentSources : undefined,
-                        annotatedImageUrl: currentAnnotatedImageUrl,
-                        visionSegmenting: false,
-                        searchingQuery: undefined,
-                      }
-                    : m
-                ),
+                messages: c.messages.map((m) => (m.id === aiMessageId ? fallbackAiMessage : m)),
               }
             : c
         )
       );
+      if (accumulatedContent || accumulatedThought) {
+        syncMessageToD1(targetConvId, fallbackAiMessage);
+      }
     } finally {
       if (wakeLock) {
         try {
@@ -1038,7 +1152,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  // Update user avatar & persist to Supabase + localStorage
+  // Update user avatar & persist to D1 + localStorage
   const updateAvatar = useCallback(async (compressedBase64: string): Promise<{ success: boolean; error?: string }> => {
     try {
       const updatedUser: User = currentUser
@@ -1059,18 +1173,20 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         localStorage.setItem('agrivision_custom_avatar', compressedBase64);
       }
 
-      // If user has Supabase account, sync directly to profiles table
+      // If user has D1 account, sync directly to profiles table
       if (currentUser?.id && currentUser.id !== 'guest') {
-        const { error } = await supabase
-          .from('profiles')
-          .update({
+        const res = await fetch('/api/db/auth', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'updateAvatar',
+            id: currentUser.id,
             avatar_url: compressedBase64,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', currentUser.id);
+          }),
+        });
 
-        if (error) {
-          console.warn('Supabase avatar update warning:', error);
+        if (!res.ok) {
+          console.warn('D1 avatar update warning:', res.status);
         }
       }
 

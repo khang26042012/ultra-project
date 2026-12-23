@@ -800,24 +800,24 @@ function SettingsView() {
               <button
                 type="button"
                 onClick={() => {
-                  setSelectedModel('ag/gemini-3.8-flash-high');
+                  setSelectedModel('ag/gemini-4-hydrogen-high');
                   setActiveModal(null);
                 }}
                 className={`w-full p-3 rounded-2xl border text-left transition-all cursor-pointer flex items-center justify-between ${
-                  selectedModel === 'ag/gemini-3.8-flash-high'
+                  selectedModel === 'ag/gemini-4-hydrogen-high'
                     ? 'border-[#0d0d0d] dark:border-white bg-[#f7f7f7] dark:bg-[#2a2a2a]'
                     : 'border-[#e5e5e5] dark:border-[#333]'
                 }`}
               >
                 <div>
                   <div className="font-semibold text-sm text-[#0d0d0d] dark:text-white">
-                    Gemini 3.8 Flash High
+                    Gemini 4 Hydrogen High
                   </div>
                   <div className="text-[11px] text-[#737373] dark:text-[#8e8e8e] mt-0.5">
                     Suy luận lâm sàng sâu, bóc tách ca bệnh kép (Khuyên dùng)
                   </div>
                 </div>
-                {selectedModel === 'ag/gemini-3.8-flash-high' && (
+                {selectedModel === 'ag/gemini-4-hydrogen-high' && (
                   <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" strokeWidth={1.5} />
                 )}
               </button>
