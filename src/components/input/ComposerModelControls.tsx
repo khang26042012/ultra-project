@@ -26,7 +26,6 @@ export function ComposerEffortPanel({ id, value, onChange, onOpenModels, preserv
   const index = Math.max(0, variants.findIndex((item) => item.id === variant.id));
   const max = variants.length - 1;
   const titleId = useId();
-  const variantName = max > 0 ? REASONING_LABELS[variant.effort] : null;
   const stops = variants.map((_, n) => max ? 7 + (n / max) * 86 : 50);
   const selectIndex = (n: number) => {
     const item = variants[Math.max(0, Math.min(max, n))];
@@ -42,9 +41,9 @@ export function ComposerEffortPanel({ id, value, onChange, onOpenModels, preserv
       id={id}
       aria-labelledby={titleId}
       data-testid="composer-effort-panel"
-      className="absolute inset-x-0 bottom-full z-40 mb-2.5 rounded-2xl border border-neutral-200 bg-white p-3 text-neutral-900 shadow-lg motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 motion-safe:duration-150 dark:border-neutral-700 dark:bg-[#242424] dark:text-neutral-100"
+      className="absolute inset-x-0 bottom-full z-40 mb-2 rounded-2xl border border-neutral-200 bg-white p-2.5 text-neutral-900 shadow-lg motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 motion-safe:duration-150 dark:border-neutral-700 dark:bg-[#242424] dark:text-neutral-100"
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2 px-1">
         <SlidersHorizontal aria-hidden="true" className="size-4 shrink-0 text-neutral-500 dark:text-neutral-400" />
         <button
           type="button"
@@ -52,11 +51,10 @@ export function ComposerEffortPanel({ id, value, onChange, onOpenModels, preserv
           onClick={onOpenModels}
           aria-haspopup="dialog"
           aria-label="Chọn mô hình AI"
-          className="flex min-h-9 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-1.5 text-[13px] font-medium hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-neutral-500 dark:hover:bg-white/10"
+          className="flex min-h-9 min-w-0 flex-1 items-center gap-1.5 rounded-lg px-1.5 text-[13px] font-medium hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-neutral-500 dark:hover:bg-white/10"
         >
           <span className="truncate">{family.name}</span>
-          {variantName && <span className="shrink-0 text-neutral-500 dark:text-neutral-400">{variantName}</span>}
-          <ChevronRight aria-hidden="true" className="size-3.5 shrink-0" />
+          <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-neutral-400" />
         </button>
         {max > 0 && <button
           type="button"
@@ -71,7 +69,10 @@ export function ComposerEffortPanel({ id, value, onChange, onOpenModels, preserv
       </div>
       {max > 0 ? (
         <>
-          <div id={titleId} className="mt-1 text-[11px] font-medium text-neutral-600 dark:text-neutral-300">Mức suy nghĩ</div>
+          <div className="mt-1 flex items-center justify-between px-2.5 text-[11px]">
+            <span id={titleId} className="font-medium text-neutral-600 dark:text-neutral-400">Mức suy nghĩ</span>
+            <span aria-hidden="true" className="font-semibold text-neutral-900 dark:text-neutral-100">{REASONING_LABELS[variant.effort]}</span>
+          </div>
           <div
             role="slider"
             tabIndex={0}
@@ -106,24 +107,31 @@ export function ComposerEffortPanel({ id, value, onChange, onOpenModels, preserv
               event.preventDefault();
               selectIndex(next);
             }}
-            className="relative flex h-11 touch-none cursor-pointer items-center rounded-full px-0.5 outline-none focus-visible:ring-2 focus-visible:ring-neutral-500"
+            className="relative flex h-11 touch-none cursor-pointer items-center rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-neutral-400"
           >
-            <div aria-hidden="true" className="relative h-7 w-full rounded-full bg-neutral-100 dark:bg-neutral-800">
-              <span className="absolute inset-y-0 left-0 rounded-full bg-emerald-700 transition-[width] duration-150 motion-reduce:transition-none dark:bg-emerald-600" style={{ width: `${stops[index]}%` }} />
+            <div aria-hidden="true" className="relative w-full">
+              <span className="absolute left-[7%] right-[7%] top-1/2 h-1 -translate-y-1/2 rounded-full bg-neutral-200 dark:bg-neutral-700" />
+              <span
+                className="absolute left-[7%] top-1/2 h-1 -translate-y-1/2 rounded-full bg-neutral-900 transition-[width] duration-150 motion-reduce:transition-none dark:bg-neutral-100"
+                style={{ width: `${stops[index] - 7}%` }}
+              />
               {stops.map((stop, n) => (
                 <span
                   key={variants[n].id}
                   className={n === index
-                    ? 'absolute top-1/2 size-5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-emerald-700/30 bg-white shadow-xs transition-[left] duration-150 motion-reduce:transition-none'
-                    : `absolute top-1/2 size-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full ${n < index ? 'bg-white/65' : 'bg-neutral-400 dark:bg-neutral-500'}`}
+                    ? 'absolute top-1/2 z-10 size-[17px] -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-neutral-950 shadow-[0_0_0_1px_#a3a3a3] dark:border-neutral-900 dark:bg-white dark:shadow-[0_0_0_1px_#737373]'
+                    : `absolute top-1/2 size-[7px] -translate-x-1/2 -translate-y-1/2 rounded-full ${n < index ? 'bg-neutral-900 dark:bg-neutral-100' : 'bg-neutral-400 dark:bg-neutral-500'}`}
                   style={{ left: `${stop}%` }}
                 />
               ))}
             </div>
           </div>
-          <div aria-hidden="true" className="flex justify-between px-2 text-[11px] text-neutral-600 dark:text-neutral-400">
-            <span>{REASONING_LABELS[variants[0].effort]}</span>
-            <span>{REASONING_LABELS[variants[max].effort]}</span>
+          <div aria-hidden="true" className="relative -mt-2 mb-0.5 h-4 text-[10px]">
+            {variants.map((item, n) => (
+              <span key={item.id} style={{ left: `${stops[n]}%` }} className={`absolute -translate-x-1/2 whitespace-nowrap ${n === index ? 'font-semibold text-neutral-950 dark:text-white' : 'text-neutral-600 dark:text-neutral-400'}`}>
+                {REASONING_LABELS[item.effort]}
+              </span>
+            ))}
           </div>
         </>
       ) : (
