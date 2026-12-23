@@ -3,7 +3,7 @@ import { AGRIVISION_MASTER_SYSTEM_PROMPT } from '@/lib/systemPrompt';
 import { searchCropKnowledge } from '@/lib/cropSearch';
 import { executeTavilySearch } from '@/lib/tavilySearch';
 import { SEGMENT_CROP_LESION_TOOL } from '@/lib/aiTools';
-import { segmentAndAnnotateCropLesion } from '@/lib/visionSegmentation';
+import { segmentAndAnnotateCropLesion, type VisionSegmentationResult } from '@/lib/visionSegmentation';
 import { resolveChatGatewayModel } from '@/lib/chatModels';
 
 export const runtime = 'nodejs';
@@ -212,46 +212,66 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      let precomputedVisionResult: any = null;
-      if (currentTurnImage && !isCancelled && !req.signal.aborted) {
-        try {
-          sendEvent({
-            type: 'vision_segmenting',
-            status: 'Đang khoanh vùng tổn thương mô lá...',
-          });
-
-          precomputedVisionResult = await segmentAndAnnotateCropLesion(currentTurnImage);
-
-          if (!isCancelled && !req.signal.aborted) {
-            sendEvent({
-              type: 'vision_hud',
-              annotated_image_url: precomputedVisionResult.annotated_image_url,
-              total_necrosis_percentage: precomputedVisionResult.total_necrosis_percentage,
-              predictions: precomputedVisionResult.predictions,
-              summary: precomputedVisionResult.summary,
-            });
-
-            activeMessages.push({
-              role: 'system',
-              content: `[KẾT QUẢ THỊ GIÁC MÁY TÍNH COMPUTER VISION (YOLO-26 & ROBOFLOW INSTANCE SEGMENTATION) ĐÃ TỰ ĐỘNG PHÂN TÍCH ẢNH NÀY]:
-- Đã bóc tách thành công ${precomputedVisionResult.predictions.length} ổ hoại tử mô bệnh học.
-- Tổng tỷ lệ tổn thương hoại tử mô lá: S = ${precomputedVisionResult.total_necrosis_percentage}%
-- Chi tiết các ổ bệnh: ${precomputedVisionResult.predictions.map((p: any) => `${p.class_vi} (Độ tin cậy: ${Math.round(p.confidence * 100)}%, S = ${p.necrosis_percentage}%)`).join('; ')}
-- Giao diện đã kết xuất thành công ảnh viền laser HUD Neon trực quan cho người dùng.
-HƯỚNG DẪN TRẢ LỜI BÁC SĨ CÂY TRỒNG NAM BỘ:
-1. Mở đầu bằng lời chào vui vẻ, ấm áp, trấn an bà con (ví dụ: "Dạ em chào bác nghen! 🌾 Nhìn vết bệnh này bác đừng quá lo lắng, em đã soi kỹ tổn thương mô và lên sẵn phác đồ sinh học điều trị an toàn cho vườn nhà mình rồi đây ạ! 🌿✨").
-2. Trích dẫn thông số thị giác: "Tổn thương mô Computer Vision: Diện tích hoại tử S = ${precomputedVisionResult.total_necrosis_percentage}% (Độ tin cậy: ${Math.round((precomputedVisionResult.predictions[0]?.confidence || 0.92) * 100)}%)".
-3. Trình bày chi tiết chẩn đoán, bóc tách ca bệnh kép, 2 bài test xúc giác thực địa và phác đồ sinh học VietGAP an toàn.`,
-            });
-          }
-        } catch (err) {
-          console.warn('Proactive lesion segmentation error:', err);
-        }
-      }
-
+      let precomputedVisionResult: VisionSegmentationResult | null = null;
       let overallStreamedContent = '';
+      const emitVisionResult = (result: VisionSegmentationResult) => {
+        sendEvent({
+          type: 'vision_hud',
+          source: result.source,
+          status: result.status,
+          annotated_image_url: result.annotated_image_url || undefined,
+          summary: result.summary,
+          ...(result.source === 'roboflow' && result.status === 'localized' ? {
+            total_necrosis_percentage: result.total_necrosis_percentage,
+            predictions: result.predictions,
+          } : {}),
+        });
+      };
+      const isRoboflowEvidence = (result: VisionSegmentationResult) =>
+        result.source === 'roboflow' && result.status === 'localized';
+      const evidenceForModel = (result: VisionSegmentationResult) => ({
+        source: result.source,
+        status: result.status,
+        summary: result.summary,
+        ...(isRoboflowEvidence(result) ? {
+          total_necrosis_percentage: result.total_necrosis_percentage,
+          predictions: result.predictions?.map(p => ({
+            class: p.class,
+            class_vi: p.class_vi,
+            confidence: p.confidence,
+            necrosis_percentage: p.necrosis_percentage,
+          })),
+        } : {}),
+      });
+      const safeVisionReply = (result: VisionSegmentationResult) => {
+        if (result.source === 'pixel_fallback' && result.status === 'localized') {
+          return 'Em chỉ thấy vùng đổi màu trong ảnh, chưa đủ căn cứ để xác định bệnh. Bác có thể mở phần **Xem vùng nghi ngờ** ở trên. Nếu cần kiểm tra kỹ hơn, chụp thêm hai mặt lá dưới ánh sáng đều và một ảnh toàn cây nhé.';
+        }
+        if (result.status === 'failed') {
+          return 'Em chưa phân tích được ảnh này, nên chưa thể xác định bệnh. Bác thử tải ảnh JPG, PNG hoặc WebP rõ nét hơn, lấy nét vào một lá và chụp thêm toàn cây nhé.';
+        }
+        return 'Em chưa đủ căn cứ để nhận định về bệnh trong ảnh. Bác chụp thêm mặt sau của lá và ảnh toàn cây để kiểm tra kỹ hơn nhé.';
+      };
 
       try {
+        if (currentTurnImage && !isCancelled && !req.signal.aborted) {
+          sendEvent({ type: 'vision_segmenting' });
+          precomputedVisionResult = await segmentAndAnnotateCropLesion(currentTurnImage);
+          emitVisionResult(precomputedVisionResult);
+          activeMessages.push({
+            role: 'system',
+            content: 'Kết quả thị giác có nguồn rõ ràng: ' + JSON.stringify(evidenceForModel(precomputedVisionResult))
+              + '\nKhông được tự tạo số đo, độ tin cậy hay tên tác nhân. Chỉ được trích thông tin mà mô hình thực sự trả về; kết quả thị giác không tự nó xác nhận bệnh.',
+          });
+
+          // Do not let a text model turn a color-only, inconclusive or failed
+          // image check into a diagnosis. The candidate can be viewed on demand.
+          if (!isRoboflowEvidence(precomputedVisionResult)) {
+            sendEvent({ type: 'content', token: safeVisionReply(precomputedVisionResult) });
+            return;
+          }
+        }
+
         while (turn < maxTurns) {
           if (isCancelled || req.signal.aborted) break;
           turn++;
@@ -395,54 +415,31 @@ HƯỚNG DẪN TRẢ LỜI BÁC SĨ CÂY TRỒNG NAM BỘ:
                 let visionResult = precomputedVisionResult;
                 if (!visionResult) {
                   let imageToSegment = latestUserImage;
-                  try {
-                    const parsedArgs = JSON.parse(tc.arguments);
-                    if (parsedArgs.imageBase64 && typeof parsedArgs.imageBase64 === 'string') {
-                      imageToSegment = parsedArgs.imageBase64;
-                    }
-                  } catch {
-                    if (tc.arguments && tc.arguments.length > 50) {
-                      imageToSegment = tc.arguments;
-                    }
+                  // Prefer the actual user-uploaded image over gateway arguments.
+                  if (!imageToSegment) {
+                    try {
+                      const parsedArgs = JSON.parse(tc.arguments);
+                      if (typeof parsedArgs.imageBase64 === 'string') imageToSegment = parsedArgs.imageBase64;
+                    } catch {}
                   }
-
                   if (imageToSegment) {
-                    sendEvent({
-                      type: 'vision_segmenting',
-                      status: 'Đang khoanh vùng tổn thương mô lá...',
-                    });
-
+                    sendEvent({ type: 'vision_segmenting' });
                     visionResult = await segmentAndAnnotateCropLesion(imageToSegment);
-
-                    sendEvent({
-                      type: 'vision_hud',
-                      annotated_image_url: visionResult.annotated_image_url,
-                      total_necrosis_percentage: visionResult.total_necrosis_percentage,
-                      predictions: visionResult.predictions,
-                      summary: visionResult.summary,
-                    });
+                    precomputedVisionResult = visionResult;
+                    emitVisionResult(visionResult);
                   }
                 }
-
                 activeMessages.push({
                   role: 'tool',
                   tool_call_id: tc.id,
-                  content: visionResult
-                    ? JSON.stringify({
-                        status: 'success',
-                        total_necrosis_percentage: visionResult.total_necrosis_percentage,
-                        predictions_count: visionResult.predictions.length,
-                        predictions: visionResult.predictions.map((p: any) => ({
-                          class: p.class,
-                          class_vi: p.class_vi,
-                          confidence: p.confidence,
-                          necrosis_percentage: p.necrosis_percentage,
-                        })),
-                        summary: visionResult.summary,
-                        hud_rendered_in_client: true,
-                      })
-                    : JSON.stringify({ status: 'no_image_provided', message: 'Không có ảnh đính kèm.' }),
+                  content: JSON.stringify(visionResult
+                    ? evidenceForModel(visionResult)
+                    : { source: 'none', status: 'abstained', summary: 'Không có ảnh đính kèm.' }),
                 });
+                if (visionResult && !isRoboflowEvidence(visionResult)) {
+                  sendEvent({ type: 'content', token: safeVisionReply(visionResult) });
+                  return;
+                }
               } else if (tc.name === 'search_crop_database') {
                 let cropName = '';
                 let symptoms: string[] = [];

@@ -3,7 +3,7 @@
 
 export const plantVisionTool = {
   name: "segment_crop_lesion",
-  description: "Bóc tách đa giác vết bệnh cây trồng, tính % hoại tử pixel và vẽ viền HUD lên ảnh",
+  description: "Khoanh vùng trên ảnh cây trồng. Chỉ nguồn mô hình có thể trả số đo; kết quả dự phòng chỉ chỉ ra vùng đổi màu hoặc từ chối, không chẩn đoán",
   parameters: {
     type: "object",
     properties: {

@@ -23,6 +23,8 @@ import {
   CheckCircle2,
   BookOpen,
   Send,
+  ScanLine,
+  Info,
 } from 'lucide-react';
 import gsap from 'gsap';
 import { useChat } from '@/context/ChatContext';
@@ -681,32 +683,69 @@ export default function ChatMessage({ message }: ChatMessageProps) {
       )}
 
       {message.visionSegmenting && (
-        <div className="inline-flex items-center gap-2 text-xs font-mono text-[#00b4d8] dark:text-[#00F2FE] animate-pulse mb-2.5 select-none px-3 py-1.5 rounded-full bg-[#00F2FE]/10 border border-[#00F2FE]/30">
-          <span className="w-2 h-2 rounded-full bg-[#00F2FE] animate-ping" />
-          <span>Đang khoanh vùng tổn thương mô lá...</span>
+        <div role="status" className="mb-2.5 inline-flex items-center gap-1.5 text-xs text-neutral-600 dark:text-neutral-400">
+          <ScanLine className="size-3.5 shrink-0" aria-hidden="true" />
+          <span>Đang kiểm tra ảnh…</span>
         </div>
       )}
 
-      {/* Khoanh vùng tổn thương & Diện tích (Không watermark) */}
-      {message.annotatedImageUrl && (
-        <div
-          onClick={() => {
-            setLightboxZoom(1);
-            setLightboxImageUrl(message.annotatedImageUrl || null);
-          }}
-          className="my-3 overflow-hidden rounded-2xl border border-black/10 dark:border-white/10 bg-black/5 max-w-lg cursor-pointer group/hud relative shadow-xs"
-        >
-          <img
-            src={message.annotatedImageUrl}
-            alt="Khoanh vùng tổn thương mô"
-            className="w-full max-h-[380px] object-contain transition-transform duration-200 group-hover/hud:scale-[1.01]"
-          />
-          <div className="absolute bottom-2 right-2 bg-black/70 text-white text-[11px] px-2.5 py-1 rounded-full backdrop-blur-xs flex items-center gap-1 opacity-80 group-hover/hud:opacity-100 transition-opacity">
-            <ZoomIn className="w-3 h-3" strokeWidth={1.5} />
-            <span>Phóng to</span>
+      {message.vision?.source === 'pixel_fallback' && message.vision.status === 'localized' && message.annotatedImageUrl ? (
+        <figure data-testid="vision-fallback-card" className="my-3 max-w-lg overflow-hidden rounded-xl border border-neutral-200 bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900">
+          <figcaption className="flex items-start gap-2 px-3 pt-3 text-[12px] leading-5 font-medium text-neutral-700 dark:text-neutral-200">
+            <ScanLine className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden="true" />
+            <span>Phân tích ảnh dự phòng <span aria-hidden="true">•</span> chỉ vùng nghi ngờ, không phải chẩn đoán</span>
+          </figcaption>
+          <details className="group/vision">
+            <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 px-3 text-[13px] text-neutral-800 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-neutral-500 [&::-webkit-details-marker]:hidden dark:text-neutral-100">
+              <span>Xem vùng nghi ngờ</span>
+              <ChevronDown className="size-4 shrink-0 transition-transform group-open/vision:rotate-180" aria-hidden="true" />
+            </summary>
+            <div className="border-t border-neutral-200 px-2.5 pt-2.5 pb-3 dark:border-neutral-700">
+              <button
+                type="button"
+                aria-label="Phóng to ảnh vùng nghi ngờ"
+                onClick={() => { setLightboxZoom(1); setLightboxImageUrl(message.annotatedImageUrl || null); }}
+                className="relative block w-full overflow-hidden rounded-lg bg-neutral-100 focus-visible:outline-2 focus-visible:outline-neutral-500 dark:bg-neutral-950"
+              >
+                <img src={message.annotatedImageUrl} alt="Ảnh gốc với viền hổ phách ở các vùng đổi màu quan sát được" className="mx-auto block max-h-[370px] max-w-full object-contain" />
+                <span className="absolute right-2 bottom-2 rounded-md bg-neutral-950/80 p-1.5 text-white" aria-hidden="true">
+                  <ZoomIn className="size-4" />
+                </span>
+              </button>
+              <div className="mt-2 flex items-start gap-2 px-0.5 text-[12px] leading-[1.5] text-neutral-700 dark:text-neutral-300">
+                <span className="mt-1 size-2.5 shrink-0 rounded-sm border border-amber-700 bg-amber-300" aria-hidden="true" />
+                <span>Viền hổ phách: vùng đổi màu. Có thể bỏ sót vết thật hoặc đánh dấu sắc lá tự nhiên.</span>
+              </div>
+            </div>
+          </details>
+        </figure>
+      ) : message.vision && message.vision.status !== 'localized' ? (
+        <div data-testid="vision-notice" className="my-3 flex max-w-lg items-start gap-2 rounded-lg border border-neutral-200 px-3 py-2.5 text-[12px] leading-5 text-neutral-700 dark:border-neutral-700 dark:text-neutral-200">
+          <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <div>
+            <div className="font-medium">{message.vision.source === 'pixel_fallback'
+              ? 'Phân tích ảnh dự phòng • không kết luận'
+              : message.vision.status === 'failed' ? 'Không phân tích được ảnh' : 'Mô hình hình ảnh chưa tìm thấy vùng rõ'}</div>
+            <div className="text-neutral-600 dark:text-neutral-400">{message.vision.summary}</div>
           </div>
         </div>
-      )}
+      ) : message.annotatedImageUrl ? (
+        <figure className="my-3 max-w-lg overflow-hidden rounded-2xl border border-black/10 bg-black/5 dark:border-white/10">
+          <button
+            type="button"
+            onClick={() => { setLightboxZoom(1); setLightboxImageUrl(message.annotatedImageUrl || null); }}
+            aria-label="Phóng to ảnh phân vùng"
+            className="group/hud relative block w-full cursor-pointer focus-visible:outline-2 focus-visible:outline-neutral-500"
+          >
+            <img src={message.annotatedImageUrl} alt="Ảnh phân vùng" className="w-full max-h-[380px] object-contain" />
+            <span className="absolute right-2 bottom-2 flex items-center gap-1 rounded-full bg-black/70 px-2.5 py-1 text-[11px] text-white">
+              <ZoomIn className="size-3" strokeWidth={1.5} aria-hidden="true" />
+              <span>Phóng to</span>
+            </span>
+          </button>
+          {!message.vision && <figcaption className="px-3 py-1.5 text-xs text-neutral-600 dark:text-neutral-400">Ảnh đã lưu trước đây • chưa xác minh nguồn phân vùng</figcaption>}
+        </figure>
+      ) : null}
 
       {/* 2. Web Search Sources Dropdown Bar */}
       {message.sources && message.sources.length > 0 && (

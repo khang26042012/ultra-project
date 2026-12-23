@@ -2,6 +2,10 @@
 // AgriVision Computer Vision HUD & Lesion Segmentation Engine
 // Integrates Roboflow Instance Segmentation + Gauss Shoelace Area Calculation + Precision Neon HUD
 
+import sharp from 'sharp';
+import { analyzeLeafPixels, renderPixelRegionOverlay } from './pixelLeafRegions';
+import type { VisionNotice } from '@/types/chat';
+
 export interface PolygonPoint {
   x: number;
   y: number;
@@ -10,7 +14,7 @@ export interface PolygonPoint {
 export interface LesionPrediction {
   class: string;
   class_vi: string;
-  confidence: number;
+  confidence: number | null;
   x: number;
   y: number;
   width: number;
@@ -20,12 +24,13 @@ export interface LesionPrediction {
   necrosis_percentage: number;
 }
 
-export interface VisionSegmentationResult {
+export interface VisionSegmentationResult extends VisionNotice {
   success: boolean;
   image_width: number;
   image_height: number;
-  total_necrosis_percentage: number;
-  predictions: LesionPrediction[];
+  total_necrosis_percentage?: number;
+  predictions?: LesionPrediction[];
+  regions_count?: number;
   annotated_image_url: string;
   summary: string;
   processing_time_ms: number;
@@ -96,69 +101,63 @@ export function translateLesionClass(className: string): string {
   return className || 'Ổ hoại tử nấm khuẩn';
 }
 
-// Fallback agronomic lesion simulation when model is offline
-function generateFallbackPredictions(width: number, height: number): LesionPrediction[] {
-  const safeW = Math.max(100, width);
-  const safeH = Math.max(100, height);
+const MAX_IMAGE_CHARS = 14_000_000;
+const MAX_INPUT_PIXELS = 24_000_000;
 
-  const cx1 = Math.round(safeW * 0.42);
-  const cy1 = Math.round(safeH * 0.45);
-  const r1 = Math.min(safeW, safeH) * 0.16;
+function notice(
+  source: VisionNotice['source'],
+  status: VisionNotice['status'],
+  summary: string,
+  start: number,
+  dimensions = { width: 0, height: 0 },
+): VisionSegmentationResult {
+  return {
+    success: status === 'localized',
+    source,
+    status,
+    image_width: dimensions.width,
+    image_height: dimensions.height,
+    annotated_image_url: '',
+    summary,
+    processing_time_ms: Date.now() - start,
+  };
+}
 
-  const points1: PolygonPoint[] = [];
-  const vertexCount1 = 12;
-  for (let i = 0; i < vertexCount1; i++) {
-    const angle = (i / vertexCount1) * Math.PI * 2;
-    const jitter = 0.82 + Math.sin(i * 2.3) * 0.22;
-    const px = Math.round(cx1 + Math.cos(angle) * r1 * jitter);
-    const py = Math.round(cy1 + Math.sin(angle) * (r1 * 0.85) * jitter);
-    points1.push({ x: px, y: py });
+export async function analyzePixelFallback(cleanBase64: string, start = Date.now()): Promise<VisionSegmentationResult> {
+  if (!cleanBase64 || cleanBase64.length > MAX_IMAGE_CHARS || !/^[a-zA-Z0-9+/]+={0,2}$/.test(cleanBase64)) {
+    return notice('none', 'failed', 'Ảnh không đúng định dạng hoặc quá lớn để phân tích.', start);
   }
-
-  const cx2 = Math.round(safeW * 0.65);
-  const cy2 = Math.round(safeH * 0.62);
-  const r2 = Math.min(safeW, safeH) * 0.11;
-
-  const points2: PolygonPoint[] = [];
-  const vertexCount2 = 10;
-  for (let i = 0; i < vertexCount2; i++) {
-    const angle = (i / vertexCount2) * Math.PI * 2;
-    const jitter = 0.85 + Math.cos(i * 1.8) * 0.18;
-    const px = Math.round(cx2 + Math.cos(angle) * r2 * jitter);
-    const py = Math.round(cy2 + Math.sin(angle) * r2 * jitter);
-    points2.push({ x: px, y: py });
+  try {
+    const image = sharp(Buffer.from(cleanBase64, 'base64'), {
+      failOn: 'error',
+      limitInputPixels: MAX_INPUT_PIXELS,
+    });
+    const meta = await image.metadata();
+    if (!meta.format || !['jpeg', 'png', 'webp'].includes(meta.format) || (meta.pages ?? 1) > 1) {
+      return notice('none', 'failed', 'Chưa hỗ trợ định dạng ảnh này. Hãy thử JPG, PNG hoặc WebP tĩnh.', start);
+    }
+    // Orient before analysis and use the same pixel plane for mask and displayed image.
+    const { data, info } = await image.rotate().resize(512, 512, { fit: 'inside', withoutEnlargement: true })
+      .flatten({ background: '#f4f4f4' }).toColourspace('srgb').removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    const { width, height, channels } = info;
+    const result = analyzeLeafPixels(data, width, height);
+    if (channels !== 3 || result.status === 'abstained') {
+      const summary = result.status === 'abstained' && result.reason === 'no_reliable_region'
+        ? 'Không tìm được vùng nghi ngờ đủ rõ. Kết quả này không có nghĩa lá khỏe.'
+        : 'Chưa tách được một lá rõ khỏi nền. Hãy chụp gần một lá, dưới ánh sáng đều.';
+      return notice('pixel_fallback', 'abstained', summary, start, { width, height });
+    }
+    const raster = await sharp(data, { raw: { width, height, channels: 3 } })
+      .composite([{ input: renderPixelRegionOverlay(result.mask, width, height), raw: { width, height, channels: 4 } }])
+      .webp({ quality: 91 }).toBuffer();
+    return {
+      ...notice('pixel_fallback', 'localized', 'Màu hổ phách đánh dấu những vùng đổi màu có thể quan sát. Không xác định bệnh, tác nhân hay mức độ.', start, { width, height }),
+      annotated_image_url: 'data:image/webp;base64,' + raster.toString('base64'),
+      regions_count: result.regionCount,
+    };
+  } catch {
+    return notice('none', 'failed', 'Không đọc được ảnh hoặc kích thước ảnh vượt giới hạn. Hãy thử ảnh nhỏ hơn.', start);
   }
-
-  const area1 = calculateShoelaceArea(points1);
-  const area2 = calculateShoelaceArea(points2);
-  const totalArea = Math.max(safeW * safeH, 1);
-
-  return [
-    {
-      class: 'Phytophthora / Colletotrichum lesion',
-      class_vi: 'Ổ nấm Thán thư / Thối nâu hoại tử',
-      confidence: 0.938,
-      x: cx1,
-      y: cy1,
-      width: Math.round(r1 * 2),
-      height: Math.round(r1 * 1.8),
-      points: points1,
-      area_pixels: Math.round(area1),
-      necrosis_percentage: parseFloat(((area1 / totalArea) * 100).toFixed(1)),
-    },
-    {
-      class: 'Bacterial leaf spot lesion',
-      class_vi: 'Vết đốm hoại tử vi khuẩn lan tỏa',
-      confidence: 0.884,
-      x: cx2,
-      y: cy2,
-      width: Math.round(r2 * 2),
-      height: Math.round(r2 * 2),
-      points: points2,
-      area_pixels: Math.round(area2),
-      necrosis_percentage: parseFloat(((area2 / totalArea) * 100).toFixed(1)),
-    },
-  ];
 }
 
 // Generate AgriTech Vector HUD SVG (Polygon Contour + Heatmap Mask + Corner Brackets + Glass Badge)
@@ -249,20 +248,14 @@ export async function segmentAndAnnotateCropLesion(
 ): Promise<VisionSegmentationResult> {
   const startTime = Date.now();
 
-  if (!rawImageInput || rawImageInput.trim().length < 20) {
-    return {
-      success: false,
-      image_width: 640,
-      image_height: 480,
-      total_necrosis_percentage: 0,
-      predictions: [],
-      annotated_image_url: '',
-      summary: 'Không có hình ảnh để phân tích tổn thương mô.',
-      processing_time_ms: 0,
-    };
+  if (typeof rawImageInput !== 'string' || rawImageInput.length < 20 || rawImageInput.length > MAX_IMAGE_CHARS + 64) {
+    return notice('none', 'failed', 'Không có ảnh hợp lệ hoặc ảnh quá lớn để phân tích.', startTime);
   }
 
   const cleanBase64 = sanitizeBase64(rawImageInput);
+  if (!/^[a-zA-Z0-9+/]+={0,2}$/.test(cleanBase64)) {
+    return notice('none', 'failed', 'Cần ảnh JPG, PNG hoặc WebP tải lên trực tiếp để phân tích.', startTime);
+  }
 
   const apiKey =
     process.env.ROBOFLOW_API_KEY ||
@@ -274,7 +267,8 @@ export async function segmentAndAnnotateCropLesion(
   let apiSuccess = false;
 
   try {
-    const roboflowUrl = `https://outline.roboflow.com/plant-disease-segmentation/1?api_key=${apiKey}`;
+    const roboflowUrl = new URL(process.env.ROBOFLOW_SEGMENTATION_URL || 'https://outline.roboflow.com/plant-disease-segmentation/1');
+    roboflowUrl.searchParams.set('api_key', apiKey);
 
     const res = await fetch(roboflowUrl, {
       method: 'POST',
@@ -286,11 +280,11 @@ export async function segmentAndAnnotateCropLesion(
     });
 
     if (res.ok) {
-      apiSuccess = true;
       const data = await res.json();
+      apiSuccess = Array.isArray(data?.predictions);
       if (data.image) {
-        width = data.image.width || 640;
-        height = data.image.height || 480;
+        width = Math.max(1, Math.min(20000, Number(data.image.width) || 640));
+        height = Math.max(1, Math.min(20000, Number(data.image.height) || 480));
       }
 
       if (Array.isArray(data.predictions) && data.predictions.length > 0) {
@@ -357,7 +351,7 @@ export async function segmentAndAnnotateCropLesion(
           return {
             class: p.class || 'plant_disease',
             class_vi: translateLesionClass(p.class || ''),
-            confidence: typeof p.confidence === 'number' ? p.confidence : 0.88,
+            confidence: Number.isFinite(p.confidence) && p.confidence >= 0 && p.confidence <= 1 ? p.confidence : null,
             x: Math.round(p.x || 0),
             y: Math.round(p.y || 0),
             width: Math.round(p.width || 0),
@@ -369,14 +363,14 @@ export async function segmentAndAnnotateCropLesion(
         });
       }
     }
-  } catch (err) {
-    console.warn('Roboflow API call fallback:', err);
+  } catch {
+    // Do not log provider URLs or credentials.
+    apiSuccess = false;
   }
 
-  // If online API network failed and we have an image, employ smart agronomic vision fallback.
-  // If API succeeded with 0 predictions, the plant tissue is healthy (0% necrosis).
-  if (!apiSuccess && predictions.length === 0 && cleanBase64.length > 100) {
-    predictions = generateFallbackPredictions(width, height);
+  if (!apiSuccess) return analyzePixelFallback(cleanBase64, startTime);
+  if (predictions.length === 0) {
+    return notice('roboflow', 'abstained', 'Không tìm thấy vùng tổn thương rõ trong ảnh. Điều này không xác nhận cây khỏe.', startTime, { width, height });
   }
 
   // Calculate total necrosis percentage (sum of detected lesion areas relative to total image area)
@@ -399,6 +393,8 @@ export async function segmentAndAnnotateCropLesion(
 
   return {
     success: true,
+    source: 'roboflow',
+    status: 'localized',
     image_width: width,
     image_height: height,
     total_necrosis_percentage: totalNecrosis,

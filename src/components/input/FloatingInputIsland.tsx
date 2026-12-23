@@ -260,7 +260,7 @@ export default function FloatingInputIsland() {
               </span>
               <span className="text-[10px] text-[#5d5d5d] dark:text-[#8e8e8e] flex items-center gap-1">
                 <ImageIcon className="w-3 h-3 text-[#0d0d0d] dark:text-white" strokeWidth={1.5} />
-                <span>Sẵn sàng chẩn đoán vi mô</span>
+                <span>Ảnh sẵn sàng để kiểm tra</span>
               </span>
             </div>
             <button

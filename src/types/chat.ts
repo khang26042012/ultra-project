@@ -7,6 +7,12 @@ export interface SearchSource {
   favicon?: string;
 }
 
+export interface VisionNotice {
+  source: 'roboflow' | 'pixel_fallback' | 'none';
+  status: 'localized' | 'abstained' | 'failed';
+  summary: string;
+}
+
 export interface Message {
   id: string;
   role: Role;
@@ -14,6 +20,7 @@ export interface Message {
   imageUrl?: string;
   annotatedImageUrl?: string;
   visionSegmenting?: boolean;
+  vision?: VisionNotice;
   timestamp: string;
   isStreaming?: boolean;
   thought?: string;

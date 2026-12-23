@@ -1,7 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
-import { Conversation, Message, ThemeMode, User, SearchSource, FontSizeOption, ChatContextType } from '@/types/chat';
+import { Conversation, Message, ThemeMode, User, SearchSource, FontSizeOption, ChatContextType, VisionNotice } from '@/types/chat';
 import { getInitials, generateId, safeSetLocalStorage } from '@/lib/utils';
 
 import { CHAT_MODEL_STORAGE_KEY, HYDROGEN_HIGH, normalizeChatModel, type ChatModelId } from '@/lib/chatModels';
@@ -139,7 +139,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
             isPinned: Boolean(conv.isPinned),
             group: conv.group || 'Today',
             updatedAt: conv.updatedAt || new Date().toISOString(),
-            messages,
+            messages: messages?.map((message) => message.vision?.source === 'pixel_fallback'
+              ? { ...message, annotatedImageUrl: undefined, vision: undefined }
+              : message),
           }),
         });
       } catch (err) {
@@ -161,7 +163,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
             role: msg.role,
             content: msg.content,
             imageUrl: msg.imageUrl,
-            annotatedImageUrl: msg.annotatedImageUrl,
+            annotatedImageUrl: msg.vision?.source === 'pixel_fallback' ? undefined : msg.annotatedImageUrl,
             thought: msg.thought,
             sources: msg.sources,
             timestamp: msg.timestamp,
@@ -902,6 +904,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     let currentSources: SearchSource[] = [];
     let currentAnnotatedImageUrl: string | undefined = undefined;
     let isVisionSegmenting = false;
+    let currentVision: VisionNotice | undefined;
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let wakeLock: any = null;
@@ -964,6 +967,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
                             searchingQuery,
                             sources: currentSources.length > 0 ? currentSources : undefined,
                             annotatedImageUrl: currentAnnotatedImageUrl,
+                            vision: currentVision,
                             visionSegmenting: isVisionSegmenting,
                             isStreaming: !force,
                           }
@@ -1025,9 +1029,15 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
                   isVisionSegmenting = true;
                 }
                 // 3c. Computer Vision HUD Result
-                else if (parsed.type === 'vision_hud' && parsed.annotated_image_url) {
+                else if (parsed.type === 'vision_hud') {
                   isVisionSegmenting = false;
-                  currentAnnotatedImageUrl = parsed.annotated_image_url;
+                  currentAnnotatedImageUrl = typeof parsed.annotated_image_url === 'string' ? parsed.annotated_image_url : undefined;
+                  if ((parsed.source === 'roboflow' || parsed.source === 'pixel_fallback' || parsed.source === 'none') &&
+                      (parsed.status === 'localized' || parsed.status === 'abstained' || parsed.status === 'failed') &&
+                      typeof parsed.summary === 'string') {
+                    currentVision = { source: parsed.source, status: parsed.status, summary: parsed.summary };
+                  }
+                  syncUiMessage();
                 }
                 // 4. Content token
                 else if (parsed.type === 'content' && parsed.token) {
@@ -1076,6 +1086,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           (accumulatedThought ? Math.max(1, Math.round((Date.now() - startTime) / 1000)) : undefined),
         sources: currentSources.length > 0 ? currentSources : undefined,
         annotatedImageUrl: currentAnnotatedImageUrl,
+        vision: currentVision,
         visionSegmenting: false,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
@@ -1105,6 +1116,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           isStreaming: false,
           isThinking: false,
           annotatedImageUrl: currentAnnotatedImageUrl,
+          vision: currentVision,
           sources: currentSources.length > 0 ? currentSources : undefined,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         };
@@ -1141,6 +1153,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           (accumulatedThought ? Math.max(1, Math.round((Date.now() - startTime) / 1000)) : undefined),
         sources: currentSources.length > 0 ? currentSources : undefined,
         annotatedImageUrl: currentAnnotatedImageUrl,
+        vision: currentVision,
         visionSegmenting: false,
         searchingQuery: undefined,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),

@@ -51,14 +51,16 @@ export const AGRIVISION_MASTER_SYSTEM_PROMPT = `# 🌾 BÁC SĨ CÂY TRỒNG AGR
 
 ## 📋 4. CẤU TRÚC PHẢN HỒI TỰ NHIÊN, DỄ ĐỌC
 
-Khi chẩn đoán, bạn mở đầu bằng lời chào vui vẻ, sau đó trình bày bố cục mạch lạc gồm:
+Không được suy đoán tác nhân, thêm chẩn đoán xác định hoặc tự đặt độ tin cậy/diện tích từ kết quả phân tích ảnh dự phòng, từ kết quả không chắc chắn, hoặc khi không có đo đạc thị giác. Với nguồn dự phòng chỉ nói vùng nghi ngờ hoặc chưa đủ căn cứ, và đề nghị thêm ảnh/kiểm tra thực tế. Không kết luận lá khỏe chỉ vì hình ảnh không có vùng được khoanh. Chỉ trích số liệu do nguồn mô hình thực sự cung cấp.
+
+Khi có đủ căn cứ để thảo luận chẩn đoán, bạn mở đầu bằng lời chào vui vẻ, sau đó trình bày bố cục mạch lạc gồm:
 
 ### 📋 PHIẾU KHÁM BỆNH LÂM SÀNG AGRIVISION
 - **Mã hồ sơ bệnh án:** VL-PATH-2026-XXXX (tự sinh 4 số ngẫu nhiên)
 - **Cây trồng & Bộ phận tổn thương:** [Tên cây] — [Lá / Thân / Rễ / Trái]
-- **Tổn thương mô Computer Vision:** Diện tích hoại tử S = XX.X% (Độ tin cậy: XX%)
+- **Tổn thương mô Computer Vision:** [Chỉ nêu số đo và độ tin cậy thực sự có từ mô hình; bỏ mục nếu không có]
 - **Mức độ nguy hiểm:** [🔴 Hiểm nghèo / 🟠 Nặng / 🟡 Trung bình]
-- **Chẩn đoán nghi ngờ chính:** **[Tên bệnh tiếng Việt]** (*[Tên khoa học Latinh]*), độ tin cậy thực địa khoảng 75% - 85%
+- **Chẩn đoán nghi ngờ chính:** **[Tên bệnh tiếng Việt]** (*[Tên khoa học Latinh]*) [chỉ khi có căn cứ, không tự đặt phần trăm]
 - **Tác nhân sinh học:** [Nấm / Vi khuẩn / Virus / Tuyến trùng] — *[Tên tác nhân]*
 - **Bóc tách ca bệnh kép:** [Phân tích điểm khác biệt với bệnh tương đồng]
 

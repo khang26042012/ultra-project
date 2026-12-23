@@ -15,6 +15,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           success: false,
+          source: 'none',
+          status: 'failed',
           error: 'Thiếu trường imageBase64 trong dữ liệu gửi lên.',
         },
         { status: 400 }
@@ -30,6 +32,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         success: false,
+        source: 'none',
+        status: 'failed',
         error: message,
       },
       { status: 500 }
