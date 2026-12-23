@@ -1,120 +1,45 @@
 'use client';
 
-import React, { useRef, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import type { Ref } from 'react';
+import { LogOut, Settings } from 'lucide-react';
 import { useChat } from '@/context/ChatContext';
-import {
-  Settings,
-  HelpCircle,
-  LogOut,
-  ChevronRight,
-} from 'lucide-react';
 
-interface ProfileMenuProps {
-  isOpen: boolean;
-  onClose: () => void;
-}
+type ProfileMenuProps = {
+  ref: Ref<HTMLDivElement>;
+  onSettings: () => void;
+  onLogout: () => void;
+};
 
-export default function ProfileMenu({ isOpen, onClose }: ProfileMenuProps) {
-  const router = useRouter();
-  const { userProfile, setIsHelpOpen, logout } = useChat();
-  const menuRef = useRef<HTMLDivElement>(null);
+const ITEM = 'flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left text-[13px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-neutral-600 dark:focus-visible:outline-neutral-300';
 
-  useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        onClose();
-      }
-    }
-    if (isOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [isOpen, onClose]);
-
-  if (!isOpen) return null;
+export default function ProfileMenu({ ref, onSettings, onLogout }: ProfileMenuProps) {
+  const { logout } = useChat();
 
   return (
     <div
-      ref={menuRef}
-      className="absolute bottom-16 left-3 w-64 rounded-2xl bg-[#ffffff] dark:bg-[#1e1e1e] border border-[#e5e5e5] dark:border-[#333333] shadow-xl p-1.5 z-50 text-[#0d0d0d] dark:text-[#ececec] text-sm animate-in fade-in zoom-in-95 duration-100"
+      ref={ref}
+      id="agrivision-sidebar-account-menu"
+      aria-label="Thao tác tài khoản"
+      className="absolute inset-x-3.5 bottom-[4.25rem] z-10 rounded-2xl border border-neutral-200 bg-white p-1.5 shadow-xl dark:border-neutral-700 dark:bg-[#252525]"
     >
-      {/* Account Info Bar - Leads to /settings */}
-      <div
-        data-testid="profile-account-bar"
-        onClick={() => {
-          onClose();
-          router.push('/settings');
-        }}
-        className="flex items-center justify-between p-2.5 rounded-xl hover:bg-[#f4f4f4] dark:hover:bg-[#282828] transition-colors cursor-pointer border-b border-[#e5e5e5] dark:border-[#2b2b2b] mb-1"
+      <p className="px-3 pt-2 pb-1 text-[10px] font-semibold tracking-[0.13em] text-neutral-600 uppercase dark:text-neutral-400">Tài khoản</p>
+      <button
+        type="button"
+        data-testid="profile-settings-button"
+        onClick={onSettings}
+        className={`${ITEM} hover:bg-neutral-100 dark:hover:bg-neutral-800`}
       >
-        <div className="flex items-center gap-2.5 truncate">
-          {userProfile.avatar_url ? (
-            <img
-              src={userProfile.avatar_url}
-              alt={userProfile.name}
-              className="w-8 h-8 shrink-0 rounded-full object-cover border border-[#3e3e3e]"
-            />
-          ) : (
-            <div className="w-8 h-8 shrink-0 rounded-full bg-[#0d0d0d] text-white dark:bg-[#171717] dark:border dark:border-[#3e3e3e] dark:text-[#ececec] flex items-center justify-center font-bold text-xs shadow-xs">
-              {userProfile.initials}
-            </div>
-          )}
-          <div className="truncate text-left">
-            <div className="font-semibold text-xs text-[#0d0d0d] dark:text-white leading-tight truncate">
-              {userProfile.name}
-            </div>
-            {userProfile.email && (
-              <div className="text-[10px] text-[#8e8e8e] truncate mt-0.5">
-                {userProfile.email}
-              </div>
-            )}
-          </div>
-        </div>
-        <ChevronRight className="w-4 h-4 text-[#8e8e8e] shrink-0" strokeWidth={1.5} />
-      </div>
-
-      {/* Menu Actions */}
-      <div className="space-y-0.5">
-        <button
-          data-testid="profile-settings-button"
-          onClick={() => {
-            onClose();
-            router.push('/settings');
-          }}
-          className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left hover:bg-[#f4f4f4] dark:hover:bg-[#282828] text-xs font-medium text-[#5d5d5d] hover:text-[#0d0d0d] dark:text-[#b4b4b4] dark:hover:text-white transition-colors cursor-pointer"
-        >
-          <Settings className="w-4 h-4" strokeWidth={1.5} />
-          <span>Xem trang cài đặt</span>
-        </button>
-
-        <button
-          onClick={() => {
-            onClose();
-            setIsHelpOpen(true);
-          }}
-          className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-left hover:bg-[#f4f4f4] dark:hover:bg-[#282828] text-xs font-medium text-[#5d5d5d] hover:text-[#0d0d0d] dark:text-[#b4b4b4] dark:hover:text-white transition-colors cursor-pointer"
-        >
-          <div className="flex items-center gap-3">
-            <HelpCircle className="w-4 h-4" strokeWidth={1.5} />
-            <span>Trợ giúp & Hướng dẫn</span>
-          </div>
-          <ChevronRight className="w-3.5 h-3.5 text-[#8e8e8e]" strokeWidth={1.5} />
-        </button>
-
-        <div className="h-px bg-[#e5e5e5] dark:bg-[#2b2b2b] my-1" />
-
-        <button
-          onClick={() => {
-            onClose();
-            logout();
-          }}
-          className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left hover:bg-red-50/50 dark:hover:bg-red-950/20 text-xs font-medium text-red-600 dark:text-red-400 transition-colors cursor-pointer"
-        >
-          <LogOut className="w-4 h-4" strokeWidth={1.5} />
-          <span>Đăng xuất</span>
-        </button>
-      </div>
+        <Settings className="size-4 shrink-0" strokeWidth={1.65} />
+        <span>Xem trang cài đặt</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => { onLogout(); logout(); }}
+        className={`${ITEM} text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950/30`}
+      >
+        <LogOut className="size-4 shrink-0" strokeWidth={1.65} />
+        <span>Đăng xuất</span>
+      </button>
     </div>
   );
 }

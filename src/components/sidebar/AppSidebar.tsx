@@ -1,541 +1,597 @@
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useChat } from '@/context/ChatContext';
-import ProfileMenu from './ProfileMenu';
 import {
-  SquarePen,
-  Search,
-  PanelLeftClose,
-  Trash2,
-  MessageSquare,
-  X,
-  LogIn, ChevronRight,
-  HelpCircle,
-  BookOpen,
-  MoreHorizontal,
-  Pin,
-  Pencil,
-  Check,
-  FlaskConical,
+  BookOpen, Check, ChevronDown, ChevronRight, HelpCircle, LogIn, MessageSquare,
+  MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Pin, Search, SquarePen, Trash2, X,
 } from 'lucide-react';
-import TankMixModal from '@/components/tankMix/TankMixModal';
-import gsap from 'gsap';
-import { TimeGroup, Conversation } from '@/types/chat';
+import { useChat } from '@/context/ChatContext';
+import type { Conversation } from '@/types/chat';
+import ProfileMenu from './ProfileMenu';
 
-export default function AppSidebar() {
+const SIDEBAR_ID = 'agrivision-sidebar';
+const MOBILE_QUERY = '(max-width: 767px)';
+const MENU_WIDTH = 176;
+const MENU_HEIGHT = 154;
+const ICON_STROKE = 1.65;
+const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-600 dark:focus-visible:outline-neutral-300';
+const ICON_BUTTON = `inline-flex size-11 shrink-0 items-center justify-center rounded-xl text-neutral-600 hover:bg-black/5 hover:text-neutral-950 dark:text-neutral-300 dark:hover:bg-white/10 dark:hover:text-white ${FOCUS}`;
+const SUBTLE_TEXT = 'text-neutral-600 dark:text-neutral-400';
+const SECTION_LABEL = `text-[10px] font-semibold uppercase tracking-[0.13em] ${SUBTLE_TEXT}`;
+const ACTION_ROW = `flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left text-[13px] font-medium transition-colors hover:bg-neutral-100 dark:hover:bg-neutral-800 ${FOCUS}`;
+const HISTORY_BUCKETS = ['Hôm nay', 'Hôm qua', '7 ngày qua', 'Cũ hơn'] as const;
+type HistoryBucket = (typeof HISTORY_BUCKETS)[number];
+type SidebarTrigger = RefObject<HTMLButtonElement | null>;
+
+function subscribeToMobile(listener: () => void) {
+  const media = window.matchMedia(MOBILE_QUERY);
+  media.addEventListener('change', listener);
+  return () => media.removeEventListener('change', listener);
+}
+
+export function useMobileSidebar() {
+  return useSyncExternalStore(
+    subscribeToMobile,
+    () => window.matchMedia(MOBILE_QUERY).matches,
+    () => false,
+  );
+}
+
+function normalizeSearch(value: string) {
+  return value.toLocaleLowerCase('vi').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replaceAll('đ', 'd').trim();
+}
+
+function historyBucket(conversation: Conversation, today: Date): HistoryBucket {
+  const dayKey = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  const date = new Date(conversation.updatedAt);
+  if (Number.isNaN(date.valueOf())) {
+    if (conversation.group === 'Today') return 'Hôm nay';
+    if (conversation.group === 'Yesterday') return 'Hôm qua';
+    return '7 ngày qua';
+  }
+
+  const age = (dayKey(today) - dayKey(date)) / 86_400_000;
+  if (age <= 0) return 'Hôm nay';
+  if (age === 1) return 'Hôm qua';
+  if (age <= 7) return '7 ngày qua';
+  return 'Cũ hơn';
+}
+
+export function SidebarControls({
+  triggerRef,
+  onNewChat,
+}: {
+  triggerRef: SidebarTrigger;
+  onNewChat: () => void;
+}) {
+  const { isSidebarOpen, setIsSidebarOpen } = useChat();
+  if (isSidebarOpen) return null;
+
+  const control = `pointer-events-auto inline-flex size-11 items-center justify-center rounded-full border border-neutral-200 bg-white/95 text-neutral-900 shadow-sm transition-colors hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900/95 dark:text-neutral-100 dark:hover:bg-neutral-800 ${FOCUS}`;
+  return (
+    <div className="pointer-events-none fixed inset-x-3.5 top-3.5 z-30 flex items-center justify-between">
+      <button
+        ref={triggerRef}
+        type="button"
+        onClick={() => setIsSidebarOpen(true)}
+        title="Mở menu"
+        aria-label="Mở menu"
+        aria-controls={SIDEBAR_ID}
+        aria-expanded={false}
+        className={control}
+      >
+        <PanelLeftOpen className="size-[18px]" strokeWidth={ICON_STROKE} />
+      </button>
+      <button type="button" onClick={onNewChat} title="Đoạn chat mới" aria-label="Đoạn chat mới" className={control}>
+        <SquarePen className="size-[18px]" strokeWidth={ICON_STROKE} />
+      </button>
+    </div>
+  );
+}
+
+export default function AppSidebar({ isMobile, triggerRef }: { isMobile: boolean; triggerRef: SidebarTrigger }) {
   const router = useRouter();
   const {
-    conversations,
-    activeConversationId,
-    selectConversation,
-    deleteConversation,
-    renameConversation,
-    togglePinConversation,
-    createNewChat,
-    isSidebarOpen,
-    setIsSidebarOpen,
-    toggleSidebar,
-    setIsAuthModalOpen,
-    setIsHelpOpen,
-    currentUser,
-    userProfile,
+    conversations, activeConversationId, selectConversation, deleteConversation,
+    renameConversation, togglePinConversation, createNewChat, isSidebarOpen,
+    setIsSidebarOpen, setIsAuthModalOpen, setIsHelpOpen, currentUser, userProfile,
   } = useChat();
 
-  const [searchQuery, setSearchQuery] = useState('');
-  const [isSearchVisible, setIsSearchVisible] = useState(false);
-  const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
-  const [isTankMixOpen, setIsTankMixOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [menu, setMenu] = useState<{ id: string; top: number; left: number } | null>(null);
+  const [editing, setEditing] = useState<{ id: string; title: string } | null>(null);
 
-  // Context Menu Popup State
-  const [menuConvId, setMenuConvId] = useState<string | null>(null);
-  const [menuPosition, setMenuPosition] = useState<{ top: number; left: number } | null>(null);
+  const drawerRef = useRef<HTMLElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const accountRef = useRef<HTMLButtonElement>(null);
+  const profileRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const longPressTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const menuAnchorRef = useRef<HTMLElement | null>(null);
+  const renameRef = useRef<HTMLInputElement>(null);
+  const press = useRef<{ id: number; x: number; y: number; timer: number } | null>(null);
+  const consumedPress = useRef<{ id: string; until: number } | null>(null);
 
-  // Inline Rename State
-  const [editingConvId, setEditingConvId] = useState<string | null>(null);
-  const [editingTitle, setEditingTitle] = useState('');
-  const renameInputRef = useRef<HTMLInputElement>(null);
+  const closeContextMenu = useCallback((restoreFocus = false) => {
+    setMenu(null);
+    if (restoreFocus) requestAnimationFrame(() => menuAnchorRef.current?.focus({ preventScroll: true }));
+  }, []);
 
-  const sidebarRef = useRef<HTMLElement>(null);
-  const prevOpenRef = useRef(isSidebarOpen);
+  const closeProfile = useCallback((restoreFocus = false) => {
+    setProfileOpen(false);
+    if (restoreFocus) requestAnimationFrame(() => accountRef.current?.focus({ preventScroll: true }));
+  }, []);
 
-  // GSAP 60 FPS Smooth Slide Animation for Sidebar toggling
-  useEffect(() => {
-    if (!sidebarRef.current) return;
+  const closeDrawer = useCallback((restoreFocus = false) => {
+    setMenu(null);
+    setEditing(null);
+    setProfileOpen(false);
+    setIsSidebarOpen(false);
+    if (restoreFocus) requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
+  }, [setIsSidebarOpen, triggerRef]);
 
-    if (isSidebarOpen) {
-      gsap.to(sidebarRef.current, {
-        x: 0,
-        opacity: 1,
-        width: 260,
-        duration: 0.3,
-        ease: 'power3.out',
-        display: 'flex',
-      });
-    } else {
-      gsap.to(sidebarRef.current, {
-        x: -20,
-        opacity: 0,
-        width: 0,
-        duration: 0.25,
-        ease: 'power3.in',
-        onComplete: () => {
-          if (sidebarRef.current && !isSidebarOpen) {
-            sidebarRef.current.style.display = 'none';
-          }
-        },
-      });
+  const closeMobileDrawer = () => {
+    if (isMobile) closeDrawer();
+  };
+
+  const cancelPress = useCallback(() => {
+    if (press.current) window.clearTimeout(press.current.timer);
+    press.current = null;
+  }, []);
+
+  const openContextMenu = (id: string, anchor: HTMLElement) => {
+    const drawer = drawerRef.current?.getBoundingClientRect();
+    if (!drawer || drawer.width === 0) return;
+    const rect = anchor.getBoundingClientRect();
+    const below = rect.bottom - drawer.top + 4;
+    const top = below + MENU_HEIGHT <= drawer.height - 8
+      ? below
+      : Math.max(8, rect.top - drawer.top - MENU_HEIGHT - 4);
+    const left = Math.max(8, Math.min(drawer.width - MENU_WIDTH - 8, rect.right - drawer.left - MENU_WIDTH));
+    menuAnchorRef.current = anchor;
+    closeProfile();
+    setMenu({ id, top, left });
+  };
+
+  const startPress = (id: string, event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (event.pointerType !== 'touch') return;
+    cancelPress();
+    const anchor = event.currentTarget;
+    const timer = window.setTimeout(() => {
+      consumedPress.current = { id, until: Date.now() + 700 };
+      openContextMenu(id, anchor);
+    }, 500);
+    press.current = { id: event.pointerId, x: event.clientX, y: event.clientY, timer };
+  };
+
+  const movePress = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const current = press.current;
+    if (current && current.id === event.pointerId && Math.hypot(event.clientX - current.x, event.clientY - current.y) > 8) {
+      cancelPress();
     }
+  };
 
-    prevOpenRef.current = isSidebarOpen;
-  }, [isSidebarOpen]);
-
-  // Close context menu when clicking outside
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent | TouchEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuConvId(null);
-        setMenuPosition(null);
-      }
-    };
-
-    if (menuConvId) {
-      document.addEventListener('mousedown', handleClickOutside);
-      document.addEventListener('touchstart', handleClickOutside);
-    }
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('touchstart', handleClickOutside);
-    };
-  }, [menuConvId]);
-
-  // Focus rename input when editing starts
-  useEffect(() => {
-    if (editingConvId && renameInputRef.current) {
-      renameInputRef.current.focus();
-      renameInputRef.current.select();
-    }
-  }, [editingConvId]);
-
-  const handleOpenMenu = (convId: string, event: React.MouseEvent | React.TouchEvent) => {
-    event.stopPropagation();
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    setMenuConvId(convId);
-    setMenuPosition({
-      top: Math.min(rect.bottom + 4, window.innerHeight - 150),
-      left: Math.min(rect.left, window.innerWidth - 170),
+  const finishEditing = (save: boolean) => {
+    if (!editing) return;
+    const title = editing.title.trim();
+    if (save && title) renameConversation(editing.id, title);
+    setEditing(null);
+    requestAnimationFrame(() => {
+      const rows = drawerRef.current?.querySelectorAll<HTMLButtonElement>('button[data-conversation-id]');
+      Array.from(rows ?? []).find((row) => row.dataset.conversationId === editing.id)?.focus({ preventScroll: true });
     });
   };
 
-  const handleTouchStart = (convId: string, e: React.TouchEvent) => {
-    longPressTimerRef.current = setTimeout(() => {
-      handleOpenMenu(convId, e);
-    }, 500);
-  };
+  useEffect(() => cancelPress, [cancelPress]);
 
-  const handleTouchEnd = () => {
-    if (longPressTimerRef.current) {
-      clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
+  useEffect(() => {
+    if (!isSidebarOpen || !isMobile) return;
+    const frame = requestAnimationFrame(() => closeRef.current?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
+  }, [isMobile, isSidebarOpen]);
+
+  const editingId = editing?.id;
+  useEffect(() => {
+    if (!editingId) return;
+    renameRef.current?.focus({ preventScroll: true });
+    renameRef.current?.select();
+  }, [editingId]);
+
+  useEffect(() => {
+    if (!menu && !profileOpen) return;
+    function onOutside(event: PointerEvent) {
+      if (!(event.target instanceof Node)) return;
+      if (menu && !menuRef.current?.contains(event.target) && !menuAnchorRef.current?.contains(event.target)) {
+        closeContextMenu();
+      }
+      if (profileOpen && !profileRef.current?.contains(event.target) && !accountRef.current?.contains(event.target)) {
+        closeProfile();
+      }
     }
-  };
+    const onResize = () => closeContextMenu();
+    document.addEventListener('pointerdown', onOutside);
+    window.addEventListener('resize', onResize);
+    return () => {
+      document.removeEventListener('pointerdown', onOutside);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [menu, profileOpen, closeContextMenu, closeProfile]);
 
-  const handleSaveRename = (convId: string) => {
-    const trimmed = editingTitle.trim();
-    if (trimmed) {
-      renameConversation(convId, trimmed);
+  useEffect(() => {
+    if (!menu && !profileOpen) return;
+    const frame = requestAnimationFrame(() => {
+      (menu ? menuRef.current : profileRef.current)?.querySelector('button')?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [menu, profileOpen]);
+
+  useEffect(() => {
+    if (!isSidebarOpen) return;
+    const handleKey = (event: KeyboardEvent) => {
+      const drawer = drawerRef.current;
+      if (!drawer || event.defaultPrevented || (!isMobile && !drawer.contains(document.activeElement))) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (menu) closeContextMenu(true);
+        else if (profileOpen) closeProfile(true);
+        else closeDrawer(true);
+      }
+      if (isMobile && event.key === 'Tab') {
+        const controls = Array.from(drawer.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        )).filter((item) => item.getClientRects().length > 0);
+        const first = controls[0], last = controls[controls.length - 1];
+        if (first && last && (
+          (event.shiftKey && document.activeElement === first) ||
+          (!event.shiftKey && document.activeElement === last) ||
+          !drawer.contains(document.activeElement)
+        )) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus({ preventScroll: true });
+        }
+      }
+    };
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
+  }, [isMobile, isSidebarOpen, menu, profileOpen, closeContextMenu, closeDrawer, closeProfile]);
+
+  const filtered = useMemo(() => {
+    const query = normalizeSearch(search);
+    const seen = new Set<string>();
+    return conversations.filter((conversation) => {
+      if (seen.has(conversation.id)) return false;
+      seen.add(conversation.id);
+      return !query || normalizeSearch(conversation.title).includes(query);
+    });
+  }, [conversations, search]);
+  const { pinned, grouped } = useMemo(() => {
+    const pinned: Conversation[] = [];
+    const grouped: Record<HistoryBucket, Conversation[]> = { 'Hôm nay': [], 'Hôm qua': [], '7 ngày qua': [], 'Cũ hơn': [] };
+    const today = new Date();
+    for (const conversation of filtered) {
+      if (conversation.isPinned) pinned.push(conversation);
+      else grouped[historyBucket(conversation, today)].push(conversation);
     }
-    setEditingConvId(null);
-  };
+    return { pinned, grouped };
+  }, [filtered]);
 
-  // Filter conversations based on search
-  const filteredConversations = conversations.filter((c) =>
-    c.title.toLowerCase().includes(searchQuery.toLowerCase())
-  );
-
-  const pinnedConversations = filteredConversations.filter((c) => c.isPinned);
-  const unpinnedConversations = filteredConversations.filter((c) => !c.isPinned);
-
-  const groups: TimeGroup[] = ['Today', 'Yesterday', 'Previous 7 Days'];
-
-  const renderConversationItem = (conv: Conversation) => {
-    const isActive = conv.id === activeConversationId;
-    const isEditing = editingConvId === conv.id;
+  const renderConversation = (conversation: Conversation) => {
+    const active = activeConversationId === conversation.id;
+    const Icon = conversation.isPinned ? Pin : MessageSquare;
+    const editingRow = editing?.id === conversation.id ? editing : null;
 
     return (
-      <div
-        key={conv.id}
-        onTouchStart={(e) => handleTouchStart(conv.id, e)}
-        onTouchEnd={handleTouchEnd}
-        onTouchMove={handleTouchEnd}
-        onClick={() => {
-          if (!isEditing) {
-            selectConversation(conv.id);
-            if (window.innerWidth < 768) setIsSidebarOpen(false);
-            router.push('/');
-          }
-        }}
-        className={`group relative flex items-center justify-between px-3 py-2 rounded-xl text-xs transition-all cursor-pointer ${
-          isActive
-            ? 'bg-[#e9e9ea] dark:bg-[#212121] text-[#0d0d0d] dark:text-white font-medium'
-            : 'text-[#5d5d5d] dark:text-[#b4b4b4] hover:bg-[#ececee] dark:hover:bg-[#212121] hover:text-[#0d0d0d] dark:hover:text-white'
+      <li
+        key={conversation.id}
+        className={`group/row relative flex min-h-11 min-w-0 items-center rounded-xl border transition-colors ${
+          active
+            ? 'border-neutral-200 bg-neutral-200/65 text-neutral-950 dark:border-neutral-700 dark:bg-neutral-800 dark:text-white'
+            : 'border-transparent text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800/75'
         }`}
       >
-        <div className="flex items-center gap-2 truncate pr-2 flex-1 min-w-0">
-          {conv.isPinned ? (
-            <Pin className="w-3.5 h-3.5 shrink-0 text-[#0d0d0d] dark:text-white rotate-45" strokeWidth={1.5} />
-          ) : (
-            <MessageSquare className="w-3.5 h-3.5 shrink-0 opacity-70" strokeWidth={1.5} />
-          )}
-
-          {isEditing ? (
-            <div className="flex items-center gap-1 w-full" onClick={(e) => e.stopPropagation()}>
-              <input
-                ref={renameInputRef}
-                type="text"
-                value={editingTitle}
-                onChange={(e) => setEditingTitle(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleSaveRename(conv.id);
-                  if (e.key === 'Escape') setEditingConvId(null);
-                }}
-                className="w-full bg-[#ffffff] dark:bg-[#2b2b2b] text-xs text-[#0d0d0d] dark:text-white px-2 py-0.5 rounded border border-[#0d0d0d] dark:border-white outline-none"
-              />
-              <button
-                type="button"
-                onClick={() => handleSaveRename(conv.id)}
-                className="p-1 hover:text-emerald-600 cursor-pointer"
-                title="Lưu"
-              >
-                <Check className="w-3.5 h-3.5" strokeWidth={1.5} />
-              </button>
-            </div>
-          ) : (
-            <span className="truncate">{conv.title}</span>
-          )}
-        </div>
-
-        {/* 3-Dots Action Button */}
-        {!isEditing && (
-          <button
-            type="button"
-            onClick={(e) => handleOpenMenu(conv.id, e)}
-            title="Tùy chọn đoạn chat"
-            className="opacity-70 md:opacity-0 group-hover:opacity-100 p-1 rounded-lg hover:bg-[#eaeaea] dark:hover:bg-[#2e2e2e] text-[#8e8e8e] hover:text-[#0d0d0d] dark:hover:text-white transition-all cursor-pointer shrink-0 ml-1"
+        {editingRow ? (
+          <form
+            className="flex min-w-0 flex-1 items-center gap-1 px-2"
+            onSubmit={(event) => { event.preventDefault(); finishEditing(true); }}
           >
-            <MoreHorizontal className="w-4 h-4" strokeWidth={1.5} />
-          </button>
+            <input
+              ref={renameRef}
+              aria-label="Tên đoạn chat mới"
+              value={editingRow.title}
+              onChange={(event) => setEditing({ id: conversation.id, title: event.target.value })}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') { event.preventDefault(); finishEditing(false); }
+              }}
+              className={`min-w-0 flex-1 rounded-lg border border-neutral-300 bg-white px-2 py-1 text-[13px] text-neutral-950 dark:border-neutral-600 dark:bg-neutral-900 dark:text-white ${FOCUS}`}
+            />
+            <button type="submit" aria-label="Lưu tên" title="Lưu tên" className={ICON_BUTTON}>
+              <Check className="size-4" strokeWidth={ICON_STROKE} />
+            </button>
+            <button type="button" aria-label="Hủy đổi tên" title="Hủy đổi tên" onClick={() => finishEditing(false)} className={ICON_BUTTON}>
+              <X className="size-4" strokeWidth={ICON_STROKE} />
+            </button>
+          </form>
+        ) : (
+          <>
+            <button
+              type="button"
+              aria-current={active ? 'true' : undefined}
+              title={conversation.title}
+              data-conversation-id={conversation.id}
+              onPointerDown={(event) => startPress(conversation.id, event)}
+              onPointerMove={movePress}
+              onPointerUp={cancelPress}
+              onPointerCancel={cancelPress}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                cancelPress();
+                if (event.nativeEvent instanceof PointerEvent && event.nativeEvent.pointerType === 'touch') {
+                  consumedPress.current = { id: conversation.id, until: Date.now() + 700 };
+                }
+                openContextMenu(conversation.id, event.currentTarget);
+              }}
+              onClick={() => {
+                if (consumedPress.current?.id === conversation.id && consumedPress.current.until > Date.now()) {
+                  consumedPress.current = null;
+                  return;
+                }
+                selectConversation(conversation.id);
+                closeMobileDrawer();
+                router.push('/');
+              }}
+              className={`flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-xl pl-3 text-left text-[13px] ${FOCUS} ${active ? 'font-semibold' : 'font-medium'}`}
+            >
+              <Icon className={`size-4 shrink-0 ${conversation.isPinned ? 'rotate-45' : 'opacity-75'}`} strokeWidth={ICON_STROKE} />
+              <span className="truncate">{conversation.title}</span>
+            </button>
+            <button
+              type="button"
+              aria-expanded={menu?.id === conversation.id}
+              aria-label={`Tùy chọn đoạn chat: ${conversation.title}`}
+              title="Tùy chọn đoạn chat"
+              onClick={(event) => {
+                if (menu?.id === conversation.id) closeContextMenu();
+                else openContextMenu(conversation.id, event.currentTarget);
+              }}
+              className={`${ICON_BUTTON} md:opacity-0 md:group-hover/row:opacity-100 md:group-focus-within/row:opacity-100 md:aria-expanded:opacity-100`}
+            >
+              <MoreHorizontal className="size-[17px]" strokeWidth={ICON_STROKE} />
+            </button>
+          </>
         )}
-      </div>
+      </li>
     );
   };
 
+  const selected = menu ? conversations.find((conversation) => conversation.id === menu.id) : undefined;
+  const hasQuery = Boolean(search.trim());
+
   return (
     <>
-      {/* Mobile Drawer Overlay */}
-      {isSidebarOpen && (
-        <div
-          onClick={() => setIsSidebarOpen(false)}
-          className="md:hidden fixed inset-0 bg-black/40 z-40 backdrop-blur-xs transition-opacity"
-        />
-      )}
-
-      {/* Sidebar Container */}
+      <div
+        data-testid="sidebar-backdrop"
+        aria-hidden="true"
+        onClick={() => closeDrawer(true)}
+        className={`fixed inset-0 z-40 bg-black/35 transition-opacity duration-200 motion-reduce:transition-none md:hidden ${
+          isSidebarOpen ? 'opacity-100' : 'pointer-events-none opacity-0'
+        }`}
+      />
       <aside
-        ref={sidebarRef}
-        className="fixed md:static inset-y-0 left-0 z-50 md:z-auto w-64 md:w-auto h-full bg-[#f7f7f8] dark:bg-[#171717] border-r border-[#e5e5e5] dark:border-[#262626] shadow-2xl md:shadow-none flex flex-col select-none no-scrollbar overflow-hidden"
+        ref={drawerRef}
+        id={SIDEBAR_ID}
+        aria-label="Thanh bên AgriVision"
+        aria-hidden={!isSidebarOpen}
+        aria-modal={isMobile && isSidebarOpen ? true : undefined}
+        role={isMobile ? 'dialog' : undefined}
+        inert={!isSidebarOpen}
+        data-state={isSidebarOpen ? 'open' : 'closed'}
+        className={`fixed inset-y-0 left-0 z-50 h-[100dvh] w-[min(19rem,calc(100vw_-_2.75rem))] shrink-0 overflow-hidden bg-[#fafafa] text-neutral-950 transition-transform duration-200 ease-out motion-reduce:transition-none dark:bg-[#191919] dark:text-neutral-100 md:relative md:z-auto md:translate-x-0 md:transition-[width] ${
+          isSidebarOpen ? 'translate-x-0 shadow-2xl md:w-72 md:shadow-none' : '-translate-x-full md:w-0'
+        }`}
       >
-        <div className="w-64 min-w-[260px] flex flex-col h-full">
-          {/* Top Header */}
-          <div className="h-14 px-3 flex items-center justify-between">
+        <div
+          className="flex h-full min-h-0 w-full flex-col border-r border-neutral-200 dark:border-neutral-800 md:w-72"
+          style={{ paddingTop: 'max(10px, env(safe-area-inset-top))', paddingBottom: 'env(safe-area-inset-bottom)' }}
+        >
+          <header className="flex shrink-0 items-center gap-2 px-3 pb-2.5">
             <Link
               href="/"
-              onClick={() => {
-                if (window.innerWidth < 768) setIsSidebarOpen(false);
-              }}
-              className="font-semibold text-[#0d0d0d] dark:text-white tracking-tight text-base pl-1 flex items-center gap-2 hover:opacity-80 transition-opacity"
+              onClick={closeMobileDrawer}
+              className={`flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-xl py-1.5 pl-0.5 ${FOCUS}`}
             >
-              <span className="w-5 h-5 rounded-md bg-[#0d0d0d] text-white dark:bg-white dark:text-black flex items-center justify-center font-bold text-[10px] shadow-xs">
+              <span className="grid size-9 shrink-0 place-items-center rounded-[13px] bg-neutral-950 text-[11px] font-bold tracking-tight text-white shadow-sm dark:bg-neutral-100 dark:text-neutral-950">
                 AV
               </span>
-              <span>AgriVision</span>
+              <span className="min-w-0">
+                <span className="block truncate text-[16px] leading-5 font-semibold tracking-[-0.035em]">AgriVision</span>
+                <span className={`block truncate text-[11px] leading-4 ${SUBTLE_TEXT}`}>Trợ lý nông nghiệp</span>
+              </span>
             </Link>
-
-            <div className="flex items-center gap-1">
-              <button
-                onClick={() => setIsSearchVisible(!isSearchVisible)}
-                title="Tìm kiếm đoạn chat"
-                className="p-1.5 rounded-lg hover:bg-[#eaeaea] dark:hover:bg-[#252525] text-[#5d5d5d] hover:text-[#0d0d0d] dark:text-[#b4b4b4] dark:hover:text-white transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
-              >
-                <Search className="w-4 h-4" strokeWidth={1.75} />
-              </button>
-              <button
-                onClick={toggleSidebar}
-                title="Đóng sidebar"
-                className="p-1.5 rounded-lg hover:bg-[#eaeaea] dark:hover:bg-[#252525] text-[#5d5d5d] hover:text-[#0d0d0d] dark:text-[#b4b4b4] dark:hover:text-white transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
-              >
-                <PanelLeftClose className="w-4 h-4" strokeWidth={1.75} />
-              </button>
-            </div>
-          </div>
-
-          {/* Quick Search Bar if visible */}
-          {isSearchVisible && (
-            <div className="px-3 pb-2">
-              <div className="relative">
-                <input
-                  type="text"
-                  placeholder="Tìm kiếm lịch sử..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full bg-[#ffffff] dark:bg-[#212121] text-xs text-[#0d0d0d] dark:text-white placeholder-[#8e8e8e] px-3 py-1.5 rounded-lg border border-[#e5e5e5] dark:border-[#383838] focus:border-[#0d0d0d] dark:focus:border-white outline-none transition-colors"
-                />
-                {searchQuery && (
-                  <button
-                    onClick={() => setSearchQuery('')}
-                    className="absolute right-2 top-2 text-[#8e8e8e] hover:text-[#0d0d0d] dark:hover:text-white cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" strokeWidth={1.5} />
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Action Buttons: New Chat & Monochrome Crop Encyclopedia */}
-          <div className="px-3 py-1.5 space-y-1.5">
             <button
-              onClick={() => {
-                createNewChat();
-                if (window.innerWidth < 768) setIsSidebarOpen(false);
-                router.push('/');
-              }}
-              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl bg-[#ffffff] hover:bg-[#f0f0f0] dark:bg-[#212121] dark:hover:bg-[#2a2a2a] text-[#0d0d0d] dark:text-[#ececec] text-xs font-semibold transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer border border-[#e5e5e5] dark:border-[#2f2f2f] shadow-xs"
+              ref={closeRef}
+              type="button"
+              title="Đóng sidebar"
+              aria-label="Đóng thanh bên"
+              onClick={() => closeDrawer(true)}
+              className={ICON_BUTTON}
             >
-              <SquarePen className="w-4 h-4 text-[#0d0d0d] dark:text-white" strokeWidth={1.5} />
+              <PanelLeftClose className="size-[18px]" strokeWidth={ICON_STROKE} />
+            </button>
+          </header>
+
+          <div className="shrink-0 space-y-2 px-3.5 pb-3">
+            <div className="relative">
+              <label htmlFor="agrivision-sidebar-search" className="sr-only">Tìm kiếm đoạn chat</label>
+              <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-neutral-500 dark:text-neutral-400" strokeWidth={ICON_STROKE} />
+              <input
+                ref={searchRef}
+                id="agrivision-sidebar-search"
+                type="search"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Tìm kiếm lịch sử..."
+                className={`h-11 w-full rounded-xl border border-neutral-200 bg-white pr-11 pl-9 text-base placeholder:text-neutral-500 [&::-webkit-search-cancel-button]:appearance-none dark:border-neutral-700 dark:bg-[#202020] dark:placeholder:text-neutral-400 md:text-[13px] ${FOCUS}`}
+              />
+              {search && (
+                <button type="button" aria-label="Xóa tìm kiếm" onClick={() => { setSearch(''); searchRef.current?.focus(); }} className={`absolute top-0 right-0 ${ICON_BUTTON}`}>
+                  <X className="size-4" strokeWidth={ICON_STROKE} />
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => { createNewChat(); closeMobileDrawer(); router.push('/'); }}
+              className={`flex min-h-11 w-full items-center gap-3 rounded-xl bg-neutral-950 px-3 text-left text-[13px] font-semibold text-white shadow-sm transition-colors hover:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white ${FOCUS}`}
+            >
+              <SquarePen className="size-4 shrink-0" strokeWidth={ICON_STROKE} />
               <span>Đoạn chat mới</span>
             </button>
-
-            {/* Clean Monochrome Toàn thư cây trồng Button */}
             <Link
               href="/crops"
-              onClick={() => {
-                if (window.innerWidth < 768) setIsSidebarOpen(false);
-              }}
-              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl bg-[#ffffff] hover:bg-[#f0f0f0] dark:bg-[#212121] dark:hover:bg-[#2a2a2a] text-[#0d0d0d] dark:text-[#ececec] text-xs font-semibold transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer border border-[#e5e5e5] dark:border-[#2f2f2f] shadow-xs"
+              onClick={closeMobileDrawer}
+              className={`${ACTION_ROW} border border-neutral-200 bg-white dark:border-neutral-700 dark:bg-[#202020]`}
             >
-              <BookOpen className="w-4 h-4 text-[#0d0d0d] dark:text-white shrink-0" strokeWidth={1.5} />
-              <span className="flex-1 text-left truncate">Toàn thư cây trồng</span>
+              <BookOpen className="size-4 shrink-0" strokeWidth={ICON_STROKE} />
+              <span className="min-w-0 flex-1 truncate">Toàn thư cây trồng</span>
+              <ChevronRight className="size-4 shrink-0 text-neutral-500 dark:text-neutral-400" strokeWidth={ICON_STROKE} />
             </Link>
-
-            {/* Virtual Spray Tank Simulator Button (Tạm ẩn) */}
-            {false && (
-              <button
-                type="button"
-                onClick={() => {
-                  setIsTankMixOpen(true);
-                  if (window.innerWidth < 768) setIsSidebarOpen(false);
-                }}
-                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl bg-[#ffffff] hover:bg-[#f0f0f0] dark:bg-[#212121] dark:hover:bg-[#2a2a2a] text-[#0d0d0d] dark:text-[#ececec] text-xs font-semibold"
-              >
-                <FlaskConical className="w-4 h-4 text-emerald-600 shrink-0" strokeWidth={1.5} />
-                <span className="flex-1 text-left truncate">Bình phun ảo BVTV</span>
-              </button>
-            )}
           </div>
 
-          {/* Divider */}
-          <div className="h-px bg-[#e5e5e5] dark:bg-[#262626] mx-3 my-1" />
+          <section className="flex min-h-0 flex-1 flex-col border-t border-neutral-200/90 dark:border-neutral-800" aria-label="Lịch sử trò chuyện">
+            <div className="flex shrink-0 items-center justify-between px-4 pt-3 pb-1.5">
+              <h2 className={SECTION_LABEL}>Lịch sử trò chuyện</h2>
+              {!!filtered.length && <span className={`text-[11px] tabular-nums ${SUBTLE_TEXT}`}>{filtered.length}</span>}
+            </div>
+            <div
+              data-testid="sidebar-history"
+              onScroll={() => { if (menu) closeContextMenu(); }}
+              className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3 pb-3 [scrollbar-width:thin]"
+            >
+              {filtered.length === 0 ? (
+                <div className="mt-2 rounded-2xl border border-neutral-200/90 bg-white px-3.5 py-3.5 dark:border-neutral-800 dark:bg-[#202020]">
+                  <span className="mb-2.5 grid size-8 place-items-center rounded-xl bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">
+                    {hasQuery ? <Search className="size-4" strokeWidth={ICON_STROKE} /> : <MessageSquare className="size-4" strokeWidth={ICON_STROKE} />}
+                  </span>
+                  <p className="text-[13px] font-semibold">{hasQuery ? 'Không tìm thấy đoạn chat' : 'Chưa có đoạn chat nào'}</p>
+                  <p className={`mt-0.5 text-[12px] leading-5 ${SUBTLE_TEXT}`}>
+                    {hasQuery ? 'Thử dùng từ khóa khác.' : 'Các cuộc trò chuyện của bạn sẽ xuất hiện ở đây.'}
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {!!pinned.length && (
+                    <section aria-label="Đã ghim">
+                      <h3 className={`px-2.5 pb-1 ${SECTION_LABEL}`}>Đã ghim</h3>
+                      <ul className="space-y-0.5">{pinned.map(renderConversation)}</ul>
+                    </section>
+                  )}
+                  {HISTORY_BUCKETS.map((label) => grouped[label].length > 0 && (
+                    <section key={label} aria-label={label}>
+                      <h3 className={`px-2.5 pb-1 ${SECTION_LABEL}`}>{label}</h3>
+                      <ul className="space-y-0.5">{grouped[label].map(renderConversation)}</ul>
+                    </section>
+                  ))}
+                </>
+              )}
+            </div>
+          </section>
 
-          {/* Clean History List Area */}
-          <div className="flex-1 overflow-y-auto overscroll-contain px-2 space-y-3 no-scrollbar">
-            {filteredConversations.length === 0 ? (
-              <div className="px-3 py-3 text-xs text-[#8e8e8e]">Chưa có đoạn chat nào</div>
-            ) : (
-              <>
-                {/* 1. PINNED SECTION (ĐÃ GHIM) */}
-                {pinnedConversations.length > 0 && (
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-1.5 px-3 py-1 text-[11px] font-semibold text-[#8e8e8e] uppercase tracking-wider">
-                      <Pin className="w-3 h-3 text-[#0d0d0d] dark:text-white" strokeWidth={1.5} />
-                      <span>Đã ghim</span>
-                    </div>
-                    {pinnedConversations.map((conv) => renderConversationItem(conv))}
-                  </div>
-                )}
-
-                {/* 2. RECENT / TIME GROUPS SECTION */}
-                {unpinnedConversations.length > 0 && (
-                  <div className="space-y-3">
-                    {groups.map((group) => {
-                      const groupConvs = unpinnedConversations.filter((c) => c.group === group);
-                      if (groupConvs.length === 0) return null;
-
-                      return (
-                        <div key={group} className="space-y-0.5">
-                          <div className="px-3 py-1 text-[10px] font-medium text-[#8e8e8e] uppercase tracking-wider">
-                            {group === 'Today' ? 'Hôm nay' : group === 'Yesterday' ? 'Hôm qua' : '7 ngày trước'}
-                          </div>
-                          {groupConvs.map((conv) => renderConversationItem(conv))}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-
-          {/* Quick Action: Help only (Settings removed from here, accessible via Profile card) */}
-          <div className="px-2.5 py-1.5 border-t border-[#e5e5e5] dark:border-[#262626]">
+          <footer className="relative shrink-0 border-t border-neutral-200 px-3.5 py-2 dark:border-neutral-800">
             <button
               type="button"
               data-testid="sidebar-help-button"
-              onClick={() => {
-                setIsHelpOpen(true);
-                if (window.innerWidth < 768) setIsSidebarOpen(false);
-              }}
-              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[#eaeaea] dark:hover:bg-[#212121] text-xs font-medium text-[#5d5d5d] dark:text-[#b4b4b4] hover:text-[#0d0d0d] dark:hover:text-white transition-colors cursor-pointer"
+              onClick={() => { closeProfile(); closeMobileDrawer(); setIsHelpOpen(true); }}
+              className={`${ACTION_ROW} mb-0.5 text-neutral-700 dark:text-neutral-300`}
             >
-              <HelpCircle className="w-4 h-4 shrink-0" strokeWidth={1.5} />
-              <span>Trợ giúp & Hướng dẫn</span>
+              <HelpCircle className="size-4 shrink-0" strokeWidth={ICON_STROKE} />
+              <span>Trợ giúp &amp; Hướng dẫn</span>
             </button>
-          </div>
-
-          {/* Refined 16px Rounded Profile Footer Card */}
-          <div className="p-2.5 border-t border-[#e5e5e5] dark:border-[#262626] relative">
             {currentUser ? (
               <>
-                <div
+                <button
+                  ref={accountRef}
+                  type="button"
                   data-testid="profile-menu-button"
-                  onClick={() => setIsProfileMenuOpen(!isProfileMenuOpen)}
-                  className="flex items-center justify-between p-2 rounded-[16px] bg-[#ffffff] dark:bg-[#212121] border border-[#e5e5e5]/80 dark:border-[#2c2c2c] hover:bg-[#f4f4f4] dark:hover:bg-[#282828] transition-all hover:scale-[1.01] active:scale-[0.99] cursor-pointer shadow-2xs"
+                  aria-label={`Tài khoản: ${userProfile.name}`}
+                  aria-expanded={profileOpen}
+                  aria-controls="agrivision-sidebar-account-menu"
+                  onClick={() => { closeContextMenu(); setProfileOpen((open) => !open); }}
+                  className={`${ACTION_ROW} min-h-14 border border-neutral-200 bg-white dark:border-neutral-700 dark:bg-[#202020]`}
                 >
-                  <div className="flex items-center gap-2.5 truncate">
-                    <div className="w-8 h-8 shrink-0 rounded-full bg-[#0d0d0d] text-white dark:bg-[#1a1a1a] dark:border dark:border-[#3e3e3e] dark:text-[#ececec] flex items-center justify-center font-bold text-xs shadow-xs overflow-hidden">
-                      {userProfile.avatar_url ? (
-                        <img
-                          src={userProfile.avatar_url}
-                          alt={userProfile.name}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        userProfile.initials
-                      )}
-                    </div>
-                    <div className="truncate text-left">
-                      <div className="font-semibold text-xs text-[#0d0d0d] dark:text-white truncate leading-tight">
-                        {userProfile.name}
-                      </div>
-                      <div className="text-[10px] text-[#8e8e8e] truncate mt-0.5">
-                        {userProfile.email}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Profile Menu Dropup */}
-                <ProfileMenu
-                  isOpen={isProfileMenuOpen}
-                  onClose={() => setIsProfileMenuOpen(false)}
-                />
+                  <span className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-full bg-neutral-900 text-[11px] font-semibold text-white dark:bg-neutral-200 dark:text-neutral-950">
+                    {userProfile.avatar_url ? (
+                      <img src={userProfile.avatar_url} alt="" className="size-full object-cover" />
+                    ) : userProfile.initials}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-semibold">{userProfile.name}</span>
+                    <span className={`block truncate text-[11px] ${SUBTLE_TEXT}`}>{userProfile.email || 'Tài khoản AgriVision'}</span>
+                  </span>
+                  <ChevronDown className={`size-4 shrink-0 text-neutral-500 transition-transform dark:text-neutral-400 ${profileOpen ? 'rotate-180' : ''}`} strokeWidth={ICON_STROKE} />
+                </button>
+                {profileOpen && (
+                  <ProfileMenu
+                    ref={profileRef}
+                    onSettings={() => { closeProfile(); closeMobileDrawer(); router.push('/settings'); }}
+                    onLogout={() => closeProfile()}
+                  />
+                )}
               </>
             ) : (
               <button
                 type="button"
                 data-testid="sidebar-login-button"
-                onClick={() => {
-                  setIsAuthModalOpen(true);
-                  if (window.innerWidth < 768) setIsSidebarOpen(false);
-                }}
-                className="w-full flex items-center justify-between p-2.5 rounded-[16px] bg-[#0d0d0d] hover:bg-[#262626] text-white dark:bg-[#242424] dark:hover:bg-[#303030] dark:border dark:border-[#383838] shadow-xs transition-all hover:scale-[1.01] active:scale-[0.99] cursor-pointer"
+                onClick={() => { closeMobileDrawer(); setIsAuthModalOpen(true); }}
+                className={`${ACTION_ROW} min-h-14 border border-neutral-200 bg-white dark:border-neutral-700 dark:bg-[#202020]`}
               >
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 shrink-0 rounded-full bg-white/20 dark:bg-white/10 flex items-center justify-center font-bold text-xs">
-                    <LogIn className="w-4 h-4 text-white" />
-                  </div>
-                  <div className="text-left">
-                    <div className="font-semibold text-xs text-white leading-tight">
-                      Đăng nhập / Đăng ký
-                    </div>
-                    <div className="text-[10px] text-white/70 mt-0.5">
-                      Tạo tài khoản hoặc Đăng nhập
-                    </div>
-                  </div>
-                </div>
-                <ChevronRight className="w-4 h-4 text-white/60" strokeWidth={1.5} />
+                <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-neutral-100 text-neutral-800 dark:bg-neutral-800 dark:text-neutral-200">
+                  <LogIn className="size-4" strokeWidth={ICON_STROKE} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[13px] font-semibold">Đăng nhập / Đăng ký</span>
+                  <span className={`block text-[11px] leading-4 ${SUBTLE_TEXT}`}>Lưu lịch sử trên các thiết bị</span>
+                </span>
+                <ChevronRight className="size-4 shrink-0 text-neutral-500 dark:text-neutral-400" strokeWidth={ICON_STROKE} />
               </button>
             )}
+          </footer>
+        </div>
+
+        {menu && selected && (
+          <div
+            ref={menuRef}
+            aria-label="Thao tác đoạn chat"
+            style={{ top: menu.top, left: menu.left, width: MENU_WIDTH }}
+            className="absolute z-20 rounded-2xl border border-neutral-200 bg-white p-1.5 shadow-xl dark:border-neutral-700 dark:bg-[#252525]"
+          >
+            <button type="button" onClick={() => { togglePinConversation(menu.id); closeContextMenu(true); }} className={ACTION_ROW}>
+              <Pin className={`size-4 ${selected.isPinned ? 'rotate-45' : ''}`} strokeWidth={ICON_STROKE} />
+              {selected.isPinned ? 'Bỏ ghim' : 'Ghim'}
+            </button>
+            <button type="button" onClick={() => { setEditing({ id: menu.id, title: selected.title }); closeContextMenu(); }} className={ACTION_ROW}>
+              <Pencil className="size-4" strokeWidth={ICON_STROKE} />
+              Đổi tên
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                deleteConversation(menu.id);
+                closeContextMenu();
+                requestAnimationFrame(() => searchRef.current?.focus({ preventScroll: true }));
+              }}
+              className={`${ACTION_ROW} text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950/30`}
+            >
+              <Trash2 className="size-4" strokeWidth={ICON_STROKE} />
+              Xoá
+            </button>
           </div>
-        </div>
+        )}
       </aside>
-
-      {/* ChatGPT Standard Floating Context Menu Popup */}
-      {menuConvId && menuPosition && (
-        <div
-          ref={menuRef}
-          style={{ top: `${menuPosition.top}px`, left: `${menuPosition.left}px` }}
-          className="fixed z-50 min-w-[150px] p-1.5 rounded-2xl bg-[#ffffff] dark:bg-[#212121] border border-[#e5e5e5] dark:border-[#333] shadow-xl backdrop-blur-md space-y-0.5 animate-in fade-in zoom-in-95 duration-100"
-        >
-          {(() => {
-            const targetConv = conversations.find((c) => c.id === menuConvId);
-            const isPinned = targetConv?.isPinned;
-
-            return (
-              <>
-                {/* 1. Ghim / Bỏ ghim */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    togglePinConversation(menuConvId);
-                    setMenuConvId(null);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#0d0d0d] dark:text-[#ececec] hover:bg-[#f4f4f4] dark:hover:bg-[#2b2b2b] transition-colors cursor-pointer text-left"
-                >
-                  <Pin className={`w-3.5 h-3.5 ${isPinned ? 'text-[#0d0d0d] dark:text-white rotate-45' : 'text-[#5d5d5d] dark:text-[#a3a3a3]'}`} strokeWidth={1.5} />
-                  <span>{isPinned ? 'Bỏ ghim' : 'Ghim'}</span>
-                </button>
-
-                {/* 2. Đổi tên */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (targetConv) {
-                      setEditingConvId(targetConv.id);
-                      setEditingTitle(targetConv.title);
-                    }
-                    setMenuConvId(null);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#0d0d0d] dark:text-[#ececec] hover:bg-[#f4f4f4] dark:hover:bg-[#2b2b2b] transition-colors cursor-pointer text-left"
-                >
-                  <Pencil className="w-3.5 h-3.5 text-[#5d5d5d] dark:text-[#a3a3a3]" strokeWidth={1.5} />
-                  <span>Đổi tên</span>
-                </button>
-
-                {/* 3. Xoá (text-red-500) */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    deleteConversation(menuConvId);
-                    setMenuConvId(null);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer text-left"
-                >
-                  <Trash2 className="w-3.5 h-3.5 text-red-500" strokeWidth={1.5} />
-                  <span>Xoá</span>
-                </button>
-              </>
-            );
-          })()}
-        </div>
-      )}
-
-      {/* Virtual Spray Tank WALES Modal */}
-      <TankMixModal isOpen={isTankMixOpen} onClose={() => setIsTankMixOpen(false)} />
     </>
   );
 }
