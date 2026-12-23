@@ -31,7 +31,7 @@ import {
 import TankMixModal from '@/components/tankMix/TankMixModal';
 import AuthModal from '@/components/modals/AuthModal';
 import { ThemeMode, FontSizeOption } from '@/types/chat';
-import { AVAILABLE_MODELS, HYDROGEN_LOW } from '@/lib/chatModels';
+import { AVAILABLE_MODELS } from '@/lib/chatModels';
 
 function SettingsItemIcon({ children }: { children: React.ReactNode }) {
   return (
@@ -235,7 +235,6 @@ function SettingsView() {
   const fontLabel =
     fontSize === 'small' ? 'Nhỏ (13px)' : fontSize === 'large' ? 'Lớn (17px)' : 'Vừa (15px)';
   const currentModel = AVAILABLE_MODELS.find(({ id }) => id === selectedModel) ?? AVAILABLE_MODELS[0];
-  const modelLabel = `${currentModel.name} (${currentModel.id === HYDROGEN_LOW ? 'Nhanh' : 'Lâm sàng'})`;
 
   const q = searchQuery.toLowerCase().trim();
 
@@ -363,7 +362,7 @@ function SettingsView() {
                           Mô hình AI chẩn đoán
                         </div>
                         <div className="text-[11px] text-[#737373] dark:text-[#8e8e8e]">
-                          {modelLabel}
+                          {currentModel.name}
                         </div>
                       </div>
                     </div>
