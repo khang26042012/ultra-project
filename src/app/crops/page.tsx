@@ -95,6 +95,7 @@ function DiseaseDetail({ disease }: { disease: CropDisease }) {
 
 function CropDetail({ crop, onClose }: { crop: CropRecord; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const pickerTrigger = useRef<HTMLButtonElement>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [pickerOpen, setPickerOpen] = useState(false);
   const diseases = Array.isArray(crop.danh_sach_benh) ? crop.danh_sach_benh : [];
@@ -149,13 +150,14 @@ function CropDetail({ crop, onClose }: { crop: CropRecord; onClose: () => void }
               </div>
               <div className="grid gap-5 md:grid-cols-[minmax(0,220px)_minmax(0,1fr)] md:gap-6">
                 <div className="min-w-0">
-                  <button type="button" aria-expanded={pickerOpen} aria-controls="crop-disease-options" onClick={() => setPickerOpen((prev) => !prev)} className={`flex md:hidden w-full items-center gap-3 justify-between rounded-xl border border-border p-3 text-left text-sm cursor-pointer hover:bg-muted ${FOCUS}`}>
+                  <button ref={pickerTrigger} type="button" aria-expanded={pickerOpen} aria-controls="crop-disease-options" onClick={() => setPickerOpen((prev) => !prev)} className={`flex md:hidden w-full items-center gap-3 justify-between rounded-xl border border-border p-3 text-left text-sm cursor-pointer hover:bg-muted ${FOCUS}`}>
                     <span className="min-w-0"><span className="block text-xs text-muted-foreground mb-1">Chọn bệnh · {activeIndex + 1}/{diseases.length}</span><span className="font-medium block [overflow-wrap:anywhere]">{disease.ten_benh}</span></span>
                     <ChevronDown size={17} className={`shrink-0 transition-transform ${pickerOpen ? 'rotate-180' : ''}`} />
                   </button>
                   <div id="crop-disease-options" className={`${pickerOpen ? 'block' : 'hidden'} md:block mt-2 md:mt-0 rounded-xl p-1 border border-border`} role="group" aria-label="Danh sách bệnh">
                     {diseases.map((item, index) => (
-                      <button key={index} type="button" aria-pressed={activeIndex === index} onClick={() => { setActiveIndex(index); setPickerOpen(false); }} className={`flex w-full items-start gap-2 rounded-lg p-3 text-left text-sm leading-snug cursor-pointer transition-colors ${activeIndex === index ? 'bg-foreground text-background' : 'text-foreground hover:bg-muted'} ${FOCUS}`}>
+                      <button key={index} type="button" aria-pressed={activeIndex === index} onClick={() => { setActiveIndex(index); setPickerOpen(false);
+                        if (pickerTrigger.current?.getClientRects().length) pickerTrigger.current.focus({ preventScroll: true }); }} className={`flex w-full items-start gap-2 rounded-lg p-3 text-left text-sm leading-snug cursor-pointer transition-colors ${activeIndex === index ? 'bg-foreground text-background' : 'text-foreground hover:bg-muted'} ${FOCUS}`}>
                         <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{item.ten_benh}</span>
                         {activeIndex === index && <Check size={15} className="shrink-0 mt-0.5" />}
                       </button>
@@ -291,7 +293,7 @@ function CropsEncyclopediaView() {
               <h1 className="text-3xl sm:text-4xl tracking-tight leading-tight font-semibold">Toàn thư cây trồng</h1>
               <p className="text-sm leading-relaxed text-muted-foreground mt-3 max-w-xl">Tra cứu đặc tính nông học, địa bàn, triệu chứng bệnh và phác đồ VietGAP trong kho dữ liệu cây trồng.</p>
             </header>
-            <div className="sticky top-0 z-10 bg-background py-4 space-y-3">
+            <div className={`sticky ${isSidebarOpen ? "top-0" : "top-14"} z-10 bg-background py-4 space-y-3`}>
               <div className="flex flex-col gap-2 sm:flex-row">
                 <label className="relative flex-1 min-w-0">
                   <span className="sr-only">Tìm cây trồng hoặc bệnh</span>
