@@ -140,7 +140,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
             group: conv.group || 'Today',
             updatedAt: conv.updatedAt || new Date().toISOString(),
             messages: messages?.map((message) => message.vision?.source === 'pixel_fallback'
-              ? { ...message, annotatedImageUrl: undefined, vision: undefined }
+              ? { ...message, annotatedImageUrl: undefined, visionDetailImageUrl: undefined, vision: undefined }
               : message),
           }),
         });
@@ -905,6 +905,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     let currentAnnotatedImageUrl: string | undefined = undefined;
     let isVisionSegmenting = false;
     let currentVision: VisionNotice | undefined;
+    let currentVisionDetailUrl: string | undefined;
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let wakeLock: any = null;
@@ -968,6 +969,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
                             sources: currentSources.length > 0 ? currentSources : undefined,
                             annotatedImageUrl: currentAnnotatedImageUrl,
                             vision: currentVision,
+                            visionDetailImageUrl: currentVisionDetailUrl,
                             visionSegmenting: isVisionSegmenting,
                             isStreaming: !force,
                           }
@@ -1032,6 +1034,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
                 else if (parsed.type === 'vision_hud') {
                   isVisionSegmenting = false;
                   currentAnnotatedImageUrl = typeof parsed.annotated_image_url === 'string' ? parsed.annotated_image_url : undefined;
+                  currentVisionDetailUrl = parsed.source === 'pixel_fallback' &&
+                    typeof parsed.detail_image_url === 'string' && parsed.detail_image_url.startsWith('data:image/webp;base64,')
+                    ? parsed.detail_image_url : undefined;
                   if ((parsed.source === 'roboflow' || parsed.source === 'pixel_fallback' || parsed.source === 'none') &&
                       (parsed.status === 'localized' || parsed.status === 'abstained' || parsed.status === 'failed') &&
                       typeof parsed.summary === 'string') {
@@ -1087,6 +1092,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         sources: currentSources.length > 0 ? currentSources : undefined,
         annotatedImageUrl: currentAnnotatedImageUrl,
         vision: currentVision,
+        visionDetailImageUrl: currentVisionDetailUrl,
         visionSegmenting: false,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
@@ -1117,6 +1123,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           isThinking: false,
           annotatedImageUrl: currentAnnotatedImageUrl,
           vision: currentVision,
+          visionDetailImageUrl: currentVisionDetailUrl,
           sources: currentSources.length > 0 ? currentSources : undefined,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         };
@@ -1154,6 +1161,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         sources: currentSources.length > 0 ? currentSources : undefined,
         annotatedImageUrl: currentAnnotatedImageUrl,
         vision: currentVision,
+        visionDetailImageUrl: currentVisionDetailUrl,
         visionSegmenting: false,
         searchingQuery: undefined,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),

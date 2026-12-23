@@ -19,6 +19,7 @@ export interface Message {
   content: string;
   imageUrl?: string;
   annotatedImageUrl?: string;
+  visionDetailImageUrl?: string;
   visionSegmenting?: boolean;
   vision?: VisionNotice;
   timestamp: string;

@@ -220,6 +220,7 @@ export async function POST(req: NextRequest) {
           source: result.source,
           status: result.status,
           annotated_image_url: result.annotated_image_url || undefined,
+          detail_image_url: result.source === 'pixel_fallback' ? result.detail_image_url : undefined,
           summary: result.summary,
           ...(result.source === 'roboflow' && result.status === 'localized' ? {
             total_necrosis_percentage: result.total_necrosis_percentage,

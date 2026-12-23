@@ -31,6 +31,7 @@ export interface VisionSegmentationResult extends VisionNotice {
   total_necrosis_percentage?: number;
   predictions?: LesionPrediction[];
   regions_count?: number;
+  detail_image_url?: string;
   annotated_image_url: string;
   summary: string;
   processing_time_ms: number;
@@ -147,12 +148,32 @@ export async function analyzePixelFallback(cleanBase64: string, start = Date.now
         : 'Chưa tách được một lá rõ khỏi nền. Hãy chụp gần một lá, dưới ánh sáng đều.';
       return notice('pixel_fallback', 'abstained', summary, start, { width, height });
     }
-    const raster = await sharp(data, { raw: { width, height, channels: 3 } })
+    const marked = await sharp(data, { raw: { width, height, channels: 3 } })
       .composite([{ input: renderPixelRegionOverlay(result.mask, width, height), raw: { width, height, channels: 4 } }])
-      .webp({ quality: 91 }).toBuffer();
+      .raw().toBuffer({ resolveWithObject: true });
+    const markedInput = () => sharp(marked.data, { raw: { width, height, channels: marked.info.channels } });
+    const raster = await markedInput().webp({ quality: 92 }).toBuffer();
+    // A crop of the same rendered pixels is a viewing aid, not a new mask,
+    // different infection measurement or extrapolation beyond the source.
+    const focal = [...result.regions].sort((a, b) => b.pixels - a.pixels).find(region =>
+      region.maxX - region.minX < width * .58 && region.maxY - region.minY < height * .58);
+    let detail: Buffer | undefined;
+    if (focal) {
+      const xExtent = focal.maxX - focal.minX + 1, yExtent = focal.maxY - focal.minY + 1;
+      const span = Math.max(xExtent, yExtent);
+      const cropW = Math.min(width, Math.round(Math.max(width * .25, span * 1.9, xExtent + 20)));
+      const cropH = Math.min(height, Math.round(Math.max(height * .25, span * 1.9, yExtent + 20)));
+      if (cropW * cropH < width * height * .72) {
+        const left = Math.max(0, Math.min(width - cropW, Math.round((focal.minX + focal.maxX - cropW) / 2)));
+        const top = Math.max(0, Math.min(height - cropH, Math.round((focal.minY + focal.maxY - cropH) / 2)));
+        detail = await markedInput().extract({ left, top, width: cropW, height: cropH })
+          .resize(448, 448, { fit: 'inside' }).webp({ quality: 89 }).toBuffer();
+      }
+    }
     return {
-      ...notice('pixel_fallback', 'localized', 'Màu hổ phách đánh dấu những vùng đổi màu có thể quan sát. Không xác định bệnh, tác nhân hay mức độ.', start, { width, height }),
+      ...notice('pixel_fallback', 'localized', 'Viền hổ phách đánh dấu các vùng đổi màu quan sát được. Không xác định bệnh, tác nhân hay mức độ.', start, { width, height }),
       annotated_image_url: 'data:image/webp;base64,' + raster.toString('base64'),
+      ...(detail ? { detail_image_url: 'data:image/webp;base64,' + detail.toString('base64') } : {}),
       regions_count: result.regionCount,
     };
   } catch {

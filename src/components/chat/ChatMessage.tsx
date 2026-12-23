@@ -39,6 +39,9 @@ export default function ChatMessage({ message }: ChatMessageProps) {
   const [copiedCard, setCopiedCard] = useState(false);
   const [liked, setLiked] = useState<boolean | null>(null);
   const [showThought, setShowThought] = useState(false);
+  const [showVisionDetail, setShowVisionDetail] = useState(false);
+  const visionDetailActive = showVisionDetail && Boolean(message.visionDetailImageUrl);
+  const pixelPreviewUrl = visionDetailActive ? message.visionDetailImageUrl : message.annotatedImageUrl;
   const thoughtPanelId = useId();
   const [showSources, setShowSources] = useState(false);
   const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null);
@@ -701,20 +704,35 @@ export default function ChatMessage({ message }: ChatMessageProps) {
               <ChevronDown className="size-4 shrink-0 transition-transform group-open/vision:rotate-180" aria-hidden="true" />
             </summary>
             <div className="border-t border-neutral-200 px-2.5 pt-2.5 pb-3 dark:border-neutral-700">
+              {message.visionDetailImageUrl && (
+                <div role="group" aria-label="Chế độ xem vùng nghi ngờ" className="mb-2 grid grid-cols-2 gap-1 rounded-lg bg-neutral-100 p-0.5 dark:bg-neutral-800">
+                  <button type="button" aria-pressed={!visionDetailActive} onClick={() => setShowVisionDetail(false)}
+                    className="min-h-11 rounded-md px-2 text-[12px] font-medium text-neutral-700 focus-visible:outline-2 focus-visible:outline-neutral-600 aria-pressed:bg-white aria-pressed:text-neutral-950 aria-pressed:shadow-xs dark:text-neutral-300 dark:focus-visible:outline-neutral-300 dark:aria-pressed:bg-neutral-700 dark:aria-pressed:text-white">
+                    Ảnh đầy đủ
+                  </button>
+                  <button type="button" aria-pressed={visionDetailActive} onClick={() => setShowVisionDetail(true)}
+                    className="min-h-11 rounded-md px-2 text-[12px] font-medium text-neutral-700 focus-visible:outline-2 focus-visible:outline-neutral-600 aria-pressed:bg-white aria-pressed:text-neutral-950 aria-pressed:shadow-xs dark:text-neutral-300 dark:focus-visible:outline-neutral-300 dark:aria-pressed:bg-neutral-700 dark:aria-pressed:text-white">
+                    Cận cảnh
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
                 aria-label="Phóng to ảnh vùng nghi ngờ"
-                onClick={() => { setLightboxZoom(1); setLightboxImageUrl(message.annotatedImageUrl || null); }}
+                onClick={() => { setLightboxZoom(1); setLightboxImageUrl(pixelPreviewUrl || null); }}
                 className="relative block w-full overflow-hidden rounded-lg bg-neutral-100 focus-visible:outline-2 focus-visible:outline-neutral-500 dark:bg-neutral-950"
               >
-                <img src={message.annotatedImageUrl} alt="Ảnh gốc với viền hổ phách ở các vùng đổi màu quan sát được" className="mx-auto block max-h-[370px] max-w-full object-contain" />
+                <img src={pixelPreviewUrl}
+                  alt={visionDetailActive ? 'Cận cảnh một vùng đổi màu, không thay vùng khoanh' : 'Ảnh gốc với viền hổ phách ở các vùng đổi màu quan sát được'}
+                  className="mx-auto block max-h-[370px] max-w-full object-contain" />
                 <span className="absolute right-2 bottom-2 rounded-md bg-neutral-950/80 p-1.5 text-white" aria-hidden="true">
                   <ZoomIn className="size-4" />
                 </span>
               </button>
+              {visionDetailActive && <p className="mt-2 px-0.5 text-[12px] leading-[1.5] text-neutral-600 dark:text-neutral-400">Cận cảnh từ cùng ảnh, không thay vùng khoanh.</p>}
               <div className="mt-2 flex items-start gap-2 px-0.5 text-[12px] leading-[1.5] text-neutral-700 dark:text-neutral-300">
-                <span className="mt-1 size-2.5 shrink-0 rounded-sm border border-amber-700 bg-amber-300" aria-hidden="true" />
-                <span>Viền hổ phách: vùng đổi màu. Có thể bỏ sót vết thật hoặc đánh dấu sắc lá tự nhiên.</span>
+                <span className="mt-1 size-2.5 shrink-0 rounded-sm border border-neutral-800 bg-amber-200" aria-hidden="true" />
+                <span>Viền sáng có quầng tối để dễ nhìn. Có thể bỏ sót vết thật hoặc đánh dấu sắc lá tự nhiên.</span>
               </div>
             </div>
           </details>
