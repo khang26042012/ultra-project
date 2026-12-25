@@ -38,6 +38,10 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   conversationsRef.current = conversations;
   const isHydratedRef = useRef<boolean>(false);
   const hydratedUserIdRef = useRef<string | null>(null);
+  const loadRevisionRef = useRef(0);
+  const conversationSyncQueue = useRef(new Map<string, Promise<void>>());
+  const deletedConversationIds = useRef(new Set<string>());
+  const clearSyncQueue = useRef(new Map<string, Promise<unknown>>());
 
   const selectedModelRef = useRef<ChatModelId>(HYDROGEN_HIGH);
 
@@ -128,54 +132,40 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
 
   const syncConversationToD1 = useCallback(
     async (conv: Conversation, userId?: string, messages?: Message[]) => {
-      if (!userId) return;
-      try {
-        await fetch('/api/db/conversations', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            id: conv.id,
-            userId,
-            title: conv.title,
-            model: selectedModelRef.current,
-            isPinned: Boolean(conv.isPinned),
-            group: conv.group || 'Today',
-            updatedAt: conv.updatedAt || new Date().toISOString(),
-            messages: messages?.map((message) => isCandidateVisionSource(message.vision?.source)
-              ? { ...message, annotatedImageUrl: undefined, visionDetailImageUrl: undefined, vision: undefined }
-              : message),
-          }),
-        });
-      } catch (err) {
-        console.warn('D1 conversation sync error:', err);
-      }
+      if (!userId || deletedConversationIds.current.has(conv.id)) return;
+      const previous = conversationSyncQueue.current.get(conv.id) ?? Promise.resolve();
+      const clearBarrier = clearSyncQueue.current.get(userId) ?? Promise.resolve();
+      const task = Promise.allSettled([previous, clearBarrier]).then(async () => {
+        if (deletedConversationIds.current.has(conv.id)) return;
+        try {
+          const response = await fetch('/api/db/conversations', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              id: conv.id,
+              userId,
+              title: conv.title,
+              model: conv.model || selectedModelRef.current,
+              isPinned: Boolean(conv.isPinned),
+              group: conv.group || 'Today',
+              updatedAt: conv.updatedAt || new Date().toISOString(),
+              messages: messages?.map((message) => isCandidateVisionSource(message.vision?.source)
+                ? { ...message, annotatedImageUrl: undefined, visionDetailImageUrl: undefined, vision: undefined }
+                : message),
+            }),
+            signal: AbortSignal.timeout(20000),
+          });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        } catch (err) {
+          console.warn('D1 conversation sync error:', err);
+        }
+      });
+      conversationSyncQueue.current.set(conv.id, task);
+      await task;
+      if (conversationSyncQueue.current.get(conv.id) === task) conversationSyncQueue.current.delete(conv.id);
     },
     []
   );
-
-  const syncMessageToD1 = useCallback(async (convId: string, msg: Message) => {
-    try {
-      await fetch('/api/db/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          conversationId: convId,
-          message: {
-            id: msg.id,
-            role: msg.role,
-            content: msg.content,
-            imageUrl: msg.imageUrl,
-            annotatedImageUrl: isCandidateVisionSource(msg.vision?.source) ? undefined : msg.annotatedImageUrl,
-            thought: msg.thought,
-            sources: msg.sources,
-            timestamp: msg.timestamp,
-          },
-        }),
-      });
-    } catch (err) {
-      console.warn('D1 message sync error:', err);
-    }
-  }, []);
 
   const deleteConversationFromD1 = useCallback(async (convId: string) => {
     try {
@@ -249,6 +239,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   // Load conversations for user: merge Cloudflare D1 + localStorage
   const loadConversationsForUser = useCallback(
     async (userId?: string) => {
+      const revision = ++loadRevisionRef.current;
       isHydratedRef.current = false;
       setIsHydrated(false);
 
@@ -267,16 +258,18 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       }
 
       let remoteConvs: Conversation[] = [];
+      let remoteLoaded = false;
       if (userId) {
         try {
           const res = await fetch(
             `/api/db/conversations?userId=${encodeURIComponent(userId)}`,
-            { cache: 'no-store' }
+            { cache: 'no-store', signal: AbortSignal.timeout(10000) }
           );
           if (res.ok) {
             const data = await res.json();
             if (Array.isArray(data?.conversations)) {
               remoteConvs = data.conversations;
+              remoteLoaded = true;
             }
           }
         } catch (d1Err) {
@@ -284,16 +277,32 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
+      if (loadRevisionRef.current !== revision) return;
+      // A different tab may have saved messages while history was loading.
+      try {
+        const latest = JSON.parse(localStorage.getItem(key) || '[]');
+        if (Array.isArray(latest)) localConvs = latest;
+      } catch {}
+
       const merged = sanitizeLoadedConversations(
-        userId ? mergeConversations(remoteConvs, localConvs) : localConvs
+        (userId ? mergeConversations(remoteConvs, localConvs) : localConvs).filter(c => !deletedConversationIds.current.has(c.id))
       );
 
-      // Background-sync any local-only conversations up to D1
-      if (userId && localConvs.length > 0) {
-        const remoteIds = new Set(remoteConvs.map((c) => c.id));
+      // Retry only missing messages or local metadata newer than the remote snapshot.
+      // An unsuccessful read is not evidence that server-side records disappeared.
+      if (userId && remoteLoaded && localConvs.length > 0) {
+        const remoteById = new Map(remoteConvs.map(c => [c.id, c]));
         for (const localConv of localConvs) {
-          if (!remoteIds.has(localConv.id)) {
-            syncConversationToD1(localConv, userId, localConv.messages);
+          const remote = remoteById.get(localConv.id);
+          const remoteMessages = new Map((remote?.messages || []).map(m => [m.id, m]));
+          const missing = localConv.messages.filter(m => {
+            const saved = remoteMessages.get(m.id);
+            return !saved || (!saved.content && Boolean(m.content));
+          });
+          const newer = (Date.parse(localConv.updatedAt || '') || 0) > (Date.parse(remote?.updatedAt || '') || 0);
+          if (!remote || missing.length || newer) {
+            const mergedConv = merged.find(c => c.id === localConv.id);
+            if (mergedConv) void syncConversationToD1(mergedConv, userId, missing);
           }
         }
       }
@@ -476,6 +485,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   // Persist conversations synchronously when hydrated
   const updateAndPersistConversations = useCallback(
     (updater: (prev: Conversation[]) => Conversation[]) => {
+      if (!isHydratedRef.current || hydratedUserIdRef.current !== (currentUser?.id || 'guest')) return;
       setConversations((prev) => {
         const updated = updater(prev);
         conversationsRef.current = updated;
@@ -541,6 +551,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       const guestChats = localStorage.getItem(guestKey);
       const guestActiveId = localStorage.getItem(getActiveConvStorageKey());
 
+      ++loadRevisionRef.current;
+      isHydratedRef.current = false;
+      setIsHydrated(false);
       setCurrentUser(registeredUser);
 
       if (guestChats) {
@@ -568,10 +581,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           localStorage.removeItem(guestKey);
           localStorage.removeItem(getActiveConvStorageKey());
         } catch {}
-      } else {
-        hydratedUserIdRef.current = registeredUser.id;
-        isHydratedRef.current = true;
-        setIsHydrated(true);
+      }
+      if (!isHydratedRef.current || hydratedUserIdRef.current !== registeredUser.id) {
+        await loadConversationsForUser(registeredUser.id);
       }
 
       return { success: true };
@@ -680,10 +692,19 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   // Clear chat history for current user
   const clearChatHistory = () => {
     stopStreaming();
+    for (const c of conversationsRef.current) deletedConversationIds.current.add(c.id);
     if (currentUser?.id) {
-      fetch(`/api/db/conversations?userId=${encodeURIComponent(currentUser.id)}`, {
+      const userId = currentUser.id;
+      const pending = conversationsRef.current.map(c => conversationSyncQueue.current.get(c.id) ?? Promise.resolve());
+      const previousClear = clearSyncQueue.current.get(userId) ?? Promise.resolve();
+      const clearTask = Promise.allSettled([...pending, previousClear]).then(() => fetch(`/api/db/conversations?userId=${encodeURIComponent(userId)}`, {
         method: 'DELETE',
-      }).catch((err) => console.warn('D1 clear chat history error:', err));
+        signal: AbortSignal.timeout(20000),
+      })).catch((err) => console.warn('D1 clear chat history error:', err));
+      clearSyncQueue.current.set(userId, clearTask);
+      void clearTask.finally(() => {
+        if (clearSyncQueue.current.get(userId) === clearTask) clearSyncQueue.current.delete(userId);
+      });
     }
     updateAndPersistConversations(() => []);
     setActiveConversationId(null);
@@ -741,7 +762,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
 
   const deleteConversation = (id: string) => {
     stopStreaming();
-    deleteConversationFromD1(id);
+    deletedConversationIds.current.add(id);
+    if (currentUser?.id) void (conversationSyncQueue.current.get(id) ?? Promise.resolve()).then(() => deleteConversationFromD1(id));
     updateAndPersistConversations((prev) => prev.filter((c) => c.id !== id));
     if (activeConversationId === id) {
       setActiveConversationId(null);
@@ -778,7 +800,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   // Multi-step Agent Loop with Web Search & Reasoning Streaming
   const sendMessage = async (content: string, imageUrl?: string, thinkActive = false) => {
     const trimmedContent = content.trim();
-    if ((!trimmedContent && !imageUrl) || isStreaming || isSendingRef.current) return;
+    if ((!trimmedContent && !imageUrl) || isStreaming || isSendingRef.current || !isHydratedRef.current || hydratedUserIdRef.current !== (currentUser?.id || 'guest')) return;
 
     // Mutex lock to prevent double clicks / race conditions
     isSendingRef.current = true;
@@ -807,6 +829,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         group: 'Today',
         isPinned: false,
         updatedAt: new Date().toISOString(),
+        model: selectedModelRef.current,
         messages: [userMessage],
       };
       updateAndPersistConversations((prev) => [newConv, ...prev]);
@@ -814,8 +837,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       persistActiveConversationId(targetConvId, currentUser?.id);
       currentMessages = [userMessage];
 
-      // Await conversation + initial user message upsert to D1
-      await syncConversationToD1(newConv, currentUser?.id, [userMessage]);
+      // Display and stream immediately; D1 writes run in order in the background.
+      void syncConversationToD1(newConv, currentUser?.id, [userMessage]);
 
       // Fast titling trigger
       const convIdToName = targetConvId;
@@ -860,10 +883,19 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         )
       );
 
-      // Await conversation upsert before/alongside user message upsert
-      await syncConversationToD1(updatedConv, currentUser?.id);
-      await syncMessageToD1(targetConvId, userMessage);
+      void syncConversationToD1(updatedConv, currentUser?.id, [userMessage]);
     }
+
+    // Save the parent and both messages together at completion, including when
+    // the first save failed. Do not recreate a locally deleted conversation.
+    const persistTurn = (assistantMessage: Message) => {
+      const conversation = conversationsRef.current.find(c => c.id === targetConvId);
+      if (!conversation || !currentUser?.id) return;
+      void syncConversationToD1({
+        ...conversation,
+        updatedAt: new Date().toISOString(),
+      }, currentUser.id, [userMessage, assistantMessage]);
+    };
 
     // Set up placeholder for streaming response
     const aiMessageId = generateId('msg-ai');
@@ -1123,8 +1155,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         )
       );
 
-      // Sync completed assistant message to D1
-      await syncMessageToD1(targetConvId, finalAiMessage);
+      persistTurn(finalAiMessage);
     } catch (err: unknown) {
       if ((err as Error)?.name === 'AbortError') {
         const abortedAiMessage: Message = {
@@ -1151,7 +1182,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
               : c
           )
         );
-        syncMessageToD1(targetConvId, abortedAiMessage);
+        persistTurn(abortedAiMessage);
         return;
       }
       console.error('AgriVision Streaming Error:', err);
@@ -1191,9 +1222,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
             : c
         )
       );
-      if (accumulatedContent || accumulatedThought) {
-        syncMessageToD1(targetConvId, fallbackAiMessage);
-      }
+      persistTurn(fallbackAiMessage);
     } finally {
       if (wakeLock) {
         try {

@@ -39,6 +39,7 @@ export interface Message {
 export type TimeGroup = 'Today' | 'Yesterday' | 'Previous 7 Days';
 
 export interface Conversation {
+  model?: string;
   id: string;
   title: string;
   messages: Message[];

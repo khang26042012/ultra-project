@@ -61,7 +61,7 @@ const attachOptionIcon = 'flex size-8 shrink-0 items-center justify-center round
 const attachOptionBadge = 'rounded-full bg-neutral-100 px-1.5 py-0.5 text-[9px] font-bold text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200';
 
 export default function FloatingInputIsland() {
-  const { sendMessage, stopStreaming, selectedModel, setSelectedModel, isStreaming } = useChat();
+  const { sendMessage, stopStreaming, selectedModel, setSelectedModel, isStreaming, isHydrated } = useChat();
   const [input, setInput] = useState('');
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [isCompressing, setIsCompressing] = useState(false);
@@ -101,7 +101,7 @@ export default function FloatingInputIsland() {
   });
   const expanded = hasFocus || hasDraft || selectedImage !== null || isCompressing
     || isAttachMenuOpen || isEffortPanelOpen || isModelPickerOpen || voice.active;
-  const canSend = (input.trim().length > 0 || selectedImage !== null) && !isStreaming && !isCompressing && !voice.active;
+  const canSend = (input.trim().length > 0 || selectedImage !== null) && isHydrated && !isStreaming && !isCompressing && !voice.active;
 
   useLayoutEffect(() => {
     const textarea = textareaRef.current;
@@ -452,7 +452,7 @@ export default function FloatingInputIsland() {
                 <Square aria-hidden="true" className="size-3 fill-current" />
               </button>
             ) : expanded && (hasDraft || selectedImage) ? (
-              <button type="button" onPointerDown={preserveInputFocus} onClick={handleSubmit} disabled={!canSend} title="Gửi câu hỏi"
+              <button type="button" onPointerDown={preserveInputFocus} onClick={handleSubmit} disabled={!canSend} title={isHydrated ? "Gửi câu hỏi" : "Đang tải lịch sử trò chuyện…"}
                 className="pointer-events-auto grid size-9 shrink-0 place-items-center rounded-full bg-neutral-950 text-white transition-opacity enabled:hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-500 disabled:opacity-35 dark:bg-white dark:text-neutral-950">
                 <ArrowUp aria-hidden="true" className="size-[18px]" strokeWidth={1.65} />
               </button>
